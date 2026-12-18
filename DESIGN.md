@@ -1,12 +1,12 @@
 # DESIGN.md: Sistem Desain HIMAKALA (HIMAKALA Official Logo Palette & Crisp Navy Shell)
 
 ## Design Read
-Reading this as: portal transparansi dan sistem informasi organisasi mahasiswa (**HIMAKALA PENS PSDKU Lamongan**) untuk mahasiswa Teknik Informatika dan Multimedia Broadcasting, pengurus himpunan 6 divisi, dosen pembina, serta mitra eksternal, dengan bahasa visual **HIMAKALA Official Logo Palette & Crisp Navy Shell** yang diturunkan langsung dari warna anatomi logo resmi HIMAKALA (`frontend/src/assets/himakala-logo.png`), dial **ENERGY 2 / RHYTHM 2 / MOTION 1**.
+Reading this as: portal transparansi dan sistem informasi organisasi mahasiswa (**HIMAKALA PENS PSDKU Lamongan**) untuk mahasiswa Teknik Informatika dan Multimedia Broadcasting, pengurus himpunan 6 divisi, dosen pembina, serta mitra eksternal, dengan bahasa visual **HIMAKALA Official Logo Palette & Crisp Navy Shell** yang diturunkan langsung dari warna anatomi logo resmi HIMAKALA (`frontend/src/assets/himakala-logo.png`), dial **ENERGY 2 / RHYTHM 2 / MOTION 2**.
 
 ## Tiga Dial Liveliness
 - **ENERGY: 2 (Balanced)** - Antarmuka menggunakan kontras tegas antara bingkai **Deep Navy** (`#0B1938` dari roda gigi gelap & tulisan `"HIMAKA"`), kanvas **Cool Ice White** (`#F5F8FC`), kartu kategori berbatas tinta navy (`1.5px solid #0B1938`), lencana aktif **Golden Fish Yellow** (`#FAD956` dari ikan emas pada logo), serta satu aksen tombol utama **HIMAKALA Cyan-Blue** (`#026E9C` dari roda gigi biru muda & tulisan `"LA"`).
-- **RHYTHM: 2 (Consistent with deliberate breaks)** - Setiap halaman dibuka dengan baris kartu sorotan 3 kolom (atau ikhtisar metrik nyata), diikuti pembagian asimetris 2/3 (daftar/tabel bernomor `01.`, `02.`, `03.`) dan 1/3 (panel sorotan **Deep Navy** `#0B1938` untuk aksi utama), di dalam bingkai statis dengan hanya area `<main>` yang dapat digulir (*inner scroll only*).
-- **MOTION: 1 (Calm / Hover & Focus states only)** - Transisi hanya digunakan pada umpan balik interaksi (`hover`, `active`, `focus-visible`, dan pembukaan dialog) serta mati sepenuhnya pada `prefers-reduced-motion: reduce`.
+- **RHYTHM: 2 (Consistent with deliberate breaks)** - Beranda dibuka dengan ilustrasi kampus dan aksi utama, diikuti tautan portal, agenda, dan ajakan bergabung. Halaman fitur memberi ruang untuk pencarian, filter, dan hasil.
+- **MOTION: 2** - Beranda memakai panggung kampus 3D, paralaks, dan penanda bagian yang mengikuti guliran. Kartu berilustrasi pixel art muncul bertahap dan merespons kursor. Efek beranda bisa dijeda dari navigasi bagian. Halaman publik, menu ponsel, dan dialog memakai transisi singkat. Pengaturan `prefers-reduced-motion` mematikan gerak dekoratif.
 
 ## Palet Warna Logo HIMAKALA & Bukti Kontras WCAG AA
 1. **Kanvas Utama (`#F5F8FC` Cool Ice White) & Teks/Batas Utama (`#0B1938` Deep Navy):** Rasio **16.29:1** (Lulus AAA).
@@ -20,7 +20,7 @@ Reading this as: portal transparansi dan sistem informasi organisasi mahasiswa (
 
 ## Alasan Satu Baris untuk Setiap Keputusan Visual (R-31)
 - **Mengapa palet warna ini:** Menyelaraskan seluruh komponen UI dengan 4 warna anatomi logo resmi HIMAKALA (Deep Navy `#0B1938` dari `"HIMAKA"` & roda gigi gelap, Cyan-Blue `#026E9C` / `#C8ECFA` dari `"LA"` & roda gigi biru muda, Golden Yellow `#FAD956` dari ikan emas bawah, serta Royal Blue `#152852` / `#D8E4FC` dari ikan hiu atas) sambil menjaga rasio kontras WCAG AA/AAA.
-- **Mengapa tata letak ini:** Menggunakan kerangka aplikasi berlapis (`h-screen overflow-hidden`) dengan sidebar navigasi vertikal Deep Navy statis di kiri dan area konten dalam (`<main className="overflow-y-auto">`) di kanan agar navigasi selalu terjangkau saat menggulir daftar proker dan anggaran.
+- **Mengapa tata letak ini:** Navigasi horizontal tetap terlihat saat halaman digulir. Menu ringkas di ponsel memakai label teks. Menu pengurus tampil di panel admin sesuai peran.
 - **Mengapa tipografi ini:** Memadukan `Space Grotesk` pada judul dan angka bernomor (`01.`, `02.`) untuk ketegasan struktural dengan `Outfit` pada teks isi dan tabel agar nyaman dibaca di layar ponsel maupun desktop.
 - **Mengapa jarak (spacing) ini:** Menggunakan skala ruang terukur (`16px` pada layar ponsel, `20px–24px` pada tablet dan desktop) untuk memisahkan kelompok informasi secara struktural.
 - **Mengapa menggunakan kartu berbatas tinta navy (`1.5px solid #0B1938`):** Garis tepi tegas memisahkan setiap program kerja dan pos anggaran dengan rasio kontras non-teks > 16:1 tanpa bergantung pada bayangan kabur (*soft shadow*).

@@ -1,303 +1,287 @@
-import React, { useState } from "react";
+import { useEffect, useRef, type PointerEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Bookmark } from "lucide-react";
 import {
-  DataStateView,
-  InitialAvatar,
-} from "@/components/shared/DataStateView";
-import {
-  formatRupiah,
-  formatTanggal,
-  getPastelSurfaceClass,
-} from "@/lib/utils";
+  ArrowDown,
+  ArrowRight,
+  ArrowUpRight,
+  CalendarDays,
+  MessageSquare,
+  Pause,
+  Play,
+  Users,
+  Wallet,
+} from "lucide-react";
+import organizationArt from "@/assets/kartu-organisasi.webp";
+import transparencyArt from "@/assets/kartu-transparansi.webp";
+import aspirationArt from "@/assets/kartu-aspirasi.webp";
+import { useHomeJourney } from "@/features/dashboard/useHomeJourney";
+import { CampusPreview } from "@/features/dashboard/CampusPreview";
+import { DataStateView } from "@/components/shared/DataStateView";
+import { formatTanggal } from "@/lib/utils";
 import { useHimakalaStore } from "@/services/himakala-store";
 
-export function HomePage() {
-  const {
-    activePeriod,
-    divisions,
-    prokers,
-    budgets,
-    registrations,
-    searchQuery,
-    uiState,
-    setUiState,
-    isKepengurusan,
-  } = useHimakalaStore();
+const portalLinks = [
+  {
+    to: "/organisasi",
+    label: "Kenali organisasinya",
+    description: "Temui enam divisi dan pengurus di balik kegiatan HIMAKALA.",
+    category: "Organisasi",
+    action: "Lihat divisi",
+    image: organizationArt,
+    icon: Users,
+    color: "organization",
+  },
+  {
+    to: "/transparansi",
+    label: "Cek kas & dokumen",
+    description: "Buka laporan anggaran dan telusuri dokumen resmi himpunan.",
+    category: "Transparansi",
+    action: "Buka laporan",
+    image: transparencyArt,
+    icon: Wallet,
+    color: "transparency",
+  },
+  {
+    to: "/aspirasi",
+    label: "Sampaikan aspirasi",
+    description: "Sampaikan usulanmu dan pantau tindak lanjutnya dengan kode pelacakan.",
+    category: "Aspirasi",
+    action: "Kirim atau lacak",
+    image: aspirationArt,
+    icon: MessageSquare,
+    color: "aspiration",
+  },
+];
 
-  const [selectedDivisiId, setSelectedDivisiId] = useState<string>("all");
+const chapters = [
+  { id: "kampus", label: "Kampus" },
+  { id: "jelajahi", label: "Jelajahi" },
+  { id: "agenda", label: "Agenda" },
+  { id: "bergabung", label: "Bergabung" },
+];
+
+function tiltCard(event: PointerEvent<HTMLAnchorElement>) {
+  if (event.pointerType !== "mouse") return;
+  const { currentTarget, clientX, clientY } = event;
+  const rect = currentTarget.getBoundingClientRect();
+  currentTarget.style.setProperty("--card-rx", `${(0.5 - (clientY - rect.top) / rect.height) * 6}deg`);
+  currentTarget.style.setProperty("--card-ry", `${((clientX - rect.left) / rect.width - 0.5) * 7}deg`);
+}
+
+function resetCard(event: PointerEvent<HTMLAnchorElement>) {
+  event.currentTarget.style.removeProperty("--card-rx");
+  event.currentTarget.style.removeProperty("--card-ry");
+}
+
+export function HomePage({ onRegister }: { onRegister: () => void }) {
+  const { activePeriod, currentUser, divisions, prokers, dataView, isKepengurusan } =
+    useHimakalaStore();
   const navigate = useNavigate();
+  const { homeRef, currentChapter, motionPaused, setMotionPaused } = useHomeJourney(!currentUser);
+  const ambientRef = useRef<HTMLDivElement>(null);
 
-  // Anggota HIMAKALA hanya melihat proker yang sudah disetujui
-  const approvedProkers = prokers.filter(
-    (p) => p.id_periode === activePeriod.id && p.status_izin === "disetujui"
-  );
+  useEffect(() => {
+    const home = homeRef.current;
+    const ambient = ambientRef.current;
+    if (!home || !ambient || !("IntersectionObserver" in window)) return;
 
-  const filteredProkers = approvedProkers.filter((p) => {
-    const matchDiv =
-      selectedDivisiId === "all" || p.id_divisi === selectedDivisiId;
-    const q = searchQuery.trim().toLowerCase();
-    const matchSearch =
-      !q ||
-      p.judul.toLowerCase().includes(q) ||
-      p.pic.toLowerCase().includes(q);
-    return matchDiv && matchSearch;
-  });
+    const observer = new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (target === ambient) {
+          ambient.dataset.inView = String(isIntersecting);
+        } else if (isIntersecting) {
+          target.classList.add("home-revealed");
+          observer.unobserve(target);
+        }
+      }
+    });
 
-  const approvedBudgets = budgets.filter((b) => {
-    const prokerInPeriod = approvedProkers.some((p) => p.id === b.id_proker);
-    return prokerInPeriod && b.status_persetujuan === "disetujui";
-  });
-  const totalRealisasiApproved = approvedBudgets.reduce(
-    (acc, item) => acc + item.realisasi,
-    0
-  );
+    observer.observe(ambient);
+    const nearViewport = window.innerHeight + 40;
+    for (const section of home.querySelectorAll("[data-home-reveal]")) {
+      if (section.getBoundingClientRect().top >= nearViewport) observer.observe(section);
+    }
+    return () => observer.disconnect();
+  }, [homeRef]);
+
+  function resetParallax() {
+    ambientRef.current?.style.removeProperty("--pointer-x");
+    ambientRef.current?.style.removeProperty("--pointer-y");
+  }
+
+  function moveParallax(event: PointerEvent<HTMLElement>) {
+    if (event.pointerType !== "mouse" || motionPaused) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const x = (event.clientX - bounds.left) / bounds.width - 0.5;
+    const y = (event.clientY - bounds.top) / bounds.height - 0.5;
+    ambientRef.current?.style.setProperty("--pointer-x", `${x * 38}px`);
+    ambientRef.current?.style.setProperty("--pointer-y", `${y * 30}px`);
+  }
+
+  const publishedPrograms = prokers
+    .filter((program) => program.id_periode === activePeriod.id && program.status_izin === "disetujui")
+    .sort((first, second) => first.tanggal_mulai.localeCompare(second.tanggal_mulai));
+  const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Jakarta" });
+  const upcomingPrograms = publishedPrograms
+    .filter((program) => program.tanggal_selesai >= today && program.status !== "batal" && program.status !== "selesai")
+    .slice(0, 4);
 
   return (
-    <div className="space-y-6">
-      <section aria-labelledby="heading-proker-utama">
-        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <h1
-            id="heading-proker-utama"
-            className="font-display text-2xl font-bold text-[#0B1938]"
-          >
-            Program kerja
-          </h1>
-
-          <div
-            role="group"
-            aria-label="Filter 6 divisi"
-            className="flex flex-wrap items-center gap-1.5"
-          >
-            <button
-              type="button"
-              onClick={() => setSelectedDivisiId("all")}
-              className={`min-h-[36px] rounded-full px-3.5 py-1 text-xs font-bold transition-colors ink-border ${
-                selectedDivisiId === "all"
-                  ? "bg-[#0B1938] text-white"
-                  : "bg-white text-[#0B1938] hover:bg-[#FAD956]"
-              }`}
-            >
-              Semua
-            </button>
-            {divisions.map((div) => (
-              <button
-                key={div.id}
-                type="button"
-                onClick={() => setSelectedDivisiId(div.id)}
-                className={`min-h-[36px] rounded-full px-3.5 py-1 text-xs font-bold transition-colors ink-border ${
-                  selectedDivisiId === div.id
-                    ? "bg-[#0B1938] text-white"
-                    : "bg-white text-[#0B1938] hover:bg-[#FAD956]"
-                }`}
-              >
-                {div.nama}
-              </button>
-            ))}
+    <div ref={homeRef} className="home-experience" data-motion-paused={motionPaused}>
+      <section
+        id="kampus"
+        className="home-hero"
+        data-journey-section
+        aria-labelledby="home-title"
+        onPointerMove={moveParallax}
+        onPointerLeave={resetParallax}
+      >
+        <div ref={ambientRef} className="home-ambient" data-paused={motionPaused} aria-hidden="true">
+          <div className="home-ambient-depth">
+            <div className="home-ambient-grid" />
+            <div className="home-ambient-glow home-ambient-glow-blue" />
+            <div className="home-ambient-glow home-ambient-glow-gold" />
+            <div className="home-ambient-tiles home-ambient-tiles-east" />
+            <div className="home-ambient-tiles home-ambient-tiles-west" />
+            <div className="home-ambient-tiles home-ambient-tiles-north" />
           </div>
         </div>
-
-        <DataStateView
-          state={uiState}
-          isEmpty={filteredProkers.length === 0}
-          emptyTitle="Belum ada program kerja"
-          emptyDescription={
-            isKepengurusan
-              ? "Tambahkan program kerja pertama dari menu Kepengurusan di sidebar."
-              : "Kepengurusan belum mempublikasikan program kerja pada divisi ini."
-          }
-          emptyActionLabel={isKepengurusan ? "Tambah Proker" : undefined}
-          onEmptyAction={
-            isKepengurusan ? () => navigate("/admin?tab=proker") : undefined
-          }
-          onResetState={() => setUiState("normal")}
-        >
-          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {filteredProkers.slice(0, 3).map((proker, index) => {
-              const divisi = divisions.find((d) => d.id === proker.id_divisi);
-              const cardColors: Array<"amber" | "lavender" | "sky"> = [
-                "amber",
-                "lavender",
-                "sky",
-              ];
-              const surfaceClass = getPastelSurfaceClass(
-                cardColors[index % cardColors.length]
-              );
-              const regCount = registrations.filter(
-                (r) => r.id_proker === proker.id
-              ).length;
-
-              return (
-                <article
-                  key={proker.id}
-                  className={`ink-card flex flex-col justify-between p-5 ${surfaceClass}`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`rounded-lg px-3 py-1 text-xs font-bold ink-border ${
-                          index === 0
-                            ? "bg-[#0B1938] text-white"
-                            : index === 1
-                            ? "bg-[#FAD956] text-[#0B1938]"
-                            : "bg-[#D8E4FC] text-[#0B1938]"
-                        }`}
-                      >
-                        {divisi?.nama}
-                      </span>
-                      <Bookmark
-                        className="h-4 w-4 text-[#0B1938]"
-                        aria-hidden="true"
-                      />
-                    </div>
-
-                    <h2 className="mt-3.5 line-clamp-2 font-display text-lg font-bold leading-snug text-[#0B1938]">
-                      {proker.judul}
-                    </h2>
-                  </div>
-
-                  <div className="mt-5">
-                    <div className="flex items-center justify-between text-xs font-semibold text-[#0B1938]">
-                      <span>Progres</span>
-                      <span>
-                        {proker.tahap_selesai}/{proker.total_tahap} tahap
-                      </span>
-                    </div>
-                    <div
-                      role="progressbar"
-                      aria-valuenow={proker.progres}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-label={`Progres ${proker.judul}`}
-                      className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[#0B1938]/15"
-                    >
-                      <div
-                        className="h-full rounded-full bg-[#0B1938]"
-                        style={{ width: `${proker.progres}%` }}
-                      />
-                    </div>
-
-                    <div className="mt-4 flex items-center justify-between gap-2">
-                      <div className="flex items-center -space-x-2">
-                        <InitialAvatar name={proker.pic} bg="bg-white" />
-                        <InitialAvatar
-                          name={divisi?.nama || "HM"}
-                          bg="bg-[#F5F8FC]"
-                        />
-                        <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#0B1938] text-[11px] font-bold text-white ink-border">
-                          +{regCount}
-                        </span>
-                      </div>
-
-                      <Link
-                        to={`/proker/${proker.slug}`}
-                        className="inline-flex min-h-[38px] items-center justify-center rounded-xl bg-[#026E9C] px-4 py-1.5 text-xs font-bold text-white ink-border hover:bg-[#01587E]"
-                      >
-                        Detail
-                      </Link>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
+        <div className="portal-container home-hero-grid">
+          <div className="home-hero-copy">
+            <p className="portal-kicker"><span aria-hidden="true" /> PENS PSDKU LAMONGAN</p>
+            <h1 id="home-title">
+              <span>Ruang berkarya</span>
+              <span>mahasiswa</span>
+              <span>Lamongan.</span>
+            </h1>
+            <p className="home-hero-description">
+              Bersama HIMAKALA, mahasiswa Teknik Informatika dan Multimedia Broadcasting
+              terhubung lewat kegiatan, kolaborasi, dan aspirasi.
+            </p>
+            <div className="home-hero-actions">
+              <Link to="/proker" className="portal-button portal-button-primary">
+                Jelajahi program <ArrowUpRight size={19} aria-hidden="true" />
+              </Link>
+              {!currentUser && (
+                <button type="button" onClick={onRegister} className="portal-button portal-button-outline">
+                  Gabung HIMAKALA <ArrowRight size={18} aria-hidden="true" />
+                </button>
+              )}
+            </div>
           </div>
-        </DataStateView>
+          <div className="home-scene"><CampusPreview motionPaused={motionPaused} /></div>
+        </div>
+        <div className="portal-container home-hero-foot">
+          <a href="#jelajahi"><ArrowDown size={17} aria-hidden="true" /> Jelajahi portal</a>
+          <span>Periode {activePeriod.nama}</span>
+        </div>
+        <div className="home-pixel-intro" aria-hidden="true"><i /><i /><i /></div>
       </section>
 
-      <section
-        aria-label="Agenda dan Sorotan"
-        className="grid grid-cols-1 gap-5 lg:grid-cols-12"
-      >
-        <div className="ink-card bg-white p-5 sm:p-6 lg:col-span-8">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-lg font-bold text-[#0B1938]">
-              Agenda kegiatan
-            </h2>
+      <div className="home-journey">
+        <div className="portal-container home-journey-row">
+          <nav aria-label="Bagian beranda">
+            {chapters.filter(({ id }) => id !== "bergabung" || !currentUser).map(({ id, label }) => (
+              <a key={id} href={`#${id}`} aria-current={currentChapter === id ? "location" : undefined}>
+                <span aria-hidden="true" />
+                {label}
+              </a>
+            ))}
+          </nav>
+          <button
+            type="button"
+            className="home-ambient-toggle"
+            aria-label={motionPaused ? "Lanjutkan efek halaman" : "Jeda efek halaman"}
+            onClick={() => {
+              resetParallax();
+              setMotionPaused((paused) => !paused);
+            }}
+          >
+            {motionPaused ? <Play size={16} aria-hidden="true" /> : <Pause size={16} aria-hidden="true" />}
+            <span>{motionPaused ? "Lanjutkan efek" : "Jeda efek"}</span>
+          </button>
+        </div>
+        <div className="home-journey-progress" aria-hidden="true"><span /></div>
+      </div>
+
+      <section id="jelajahi" className="portal-container home-section home-explore" data-journey-section aria-labelledby="explore-title">
+        <div className="home-section-heading" data-home-reveal>
+          <h2 id="explore-title">Dekat dengan himpunan.</h2>
+          <p>Dari mengenal pengurus hingga ikut menyuarakan ide.</p>
+        </div>
+        <div className="home-paths" data-home-reveal>
+          {portalLinks.map(({ to, label, description, category, action, image, icon: Icon, color }) => (
             <Link
-              to="/proker"
-              className="text-xs font-bold text-[#026E9C] hover:underline"
+              key={to}
+              to={to}
+              className={`home-path home-path-${color}`}
+              onPointerMove={motionPaused ? undefined : tiltCard}
+              onPointerLeave={resetCard}
             >
-              Lihat semua
+              <div className="home-card-top">
+                <span>{category}</span>
+                <div><Icon size={20} strokeWidth={1.85} aria-hidden="true" /></div>
+              </div>
+              <div className="home-card-art">
+                <img src={image} width="700" height="467" alt="" loading="lazy" decoding="async" />
+              </div>
+              <div className="home-card-copy">
+                <h3>{label}</h3>
+                <p>{description}</p>
+                <span className="home-card-action">{action}<ArrowUpRight size={19} aria-hidden="true" /></span>
+              </div>
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      <section id="agenda" className="home-agenda" data-journey-section aria-labelledby="agenda-title">
+        <div className="portal-container home-section home-agenda-grid" data-home-reveal>
+          <div className="home-section-heading">
+            <h2 id="agenda-title">Agenda kegiatan.</h2>
+            <p>Lihat kegiatan yang akan datang dan temukan program yang ingin kamu ikuti.</p>
+            <Link to="/proker" className="portal-button portal-button-outline mt-6">
+              Semua program <ArrowRight size={18} aria-hidden="true" />
             </Link>
           </div>
-
-          {approvedProkers.length === 0 ? (
-            <p className="mt-4 rounded-xl bg-[#F5F8FC] p-6 text-center text-xs text-[#3B4E73] ink-border">
-              Agenda kegiatan masih kosong.
-            </p>
-          ) : (
-            <div className="mt-3 divide-y divide-[#0B1938]/10">
-              {approvedProkers.slice(0, 5).map((item, idx) => {
-                const nomor = String(idx + 1).padStart(2, "0");
-                const div = divisions.find((d) => d.id === item.id_divisi);
-                return (
-                  <div
-                    key={item.id}
-                    className="grid grid-cols-1 items-center gap-2 py-3 sm:grid-cols-12"
-                  >
-                    <div className="sm:col-span-6">
-                      <Link
-                        to={`/proker/${item.slug}`}
-                        className="font-display text-xs font-bold text-[#0B1938] hover:text-[#026E9C] sm:text-sm"
-                      >
-                        {nomor}. {item.judul}
-                      </Link>
-                      <p className="text-[11px] text-[#3B4E73]">{div?.nama}</p>
-                    </div>
-
-                    <div className="flex items-center gap-2 sm:col-span-4">
-                      <InitialAvatar name={item.pic} bg="bg-[#FAD956]" />
-                      <span className="text-xs font-medium text-[#0B1938]">
-                        {item.pic}
-                      </span>
-                    </div>
-
-                    <div className="text-xs font-semibold text-[#0B1938] sm:col-span-2 sm:text-right">
-                      {formatTanggal(item.tanggal_mulai)}
-                    </div>
+          <DataStateView
+            {...dataView("periode", "proker")}
+            isEmpty={upcomingPrograms.length === 0}
+            emptyTitle="Belum ada agenda mendatang"
+            emptyDescription="Agenda akan muncul setelah program kerja dipublikasikan."
+            emptyActionLabel={isKepengurusan ? "Kelola program kerja" : undefined}
+            onEmptyAction={isKepengurusan ? () => navigate("/admin?tab=proker") : undefined}
+          >
+            <div className="home-agenda-list">
+              {upcomingPrograms.map((program) => (
+                <Link key={program.id} to={`/proker/${program.slug}`}>
+                  <CalendarDays size={22} aria-hidden="true" />
+                  <div>
+                    <time dateTime={program.tanggal_mulai}>{formatTanggal(program.tanggal_mulai)}</time>
+                    <h3>{program.judul}</h3>
+                    <p>{divisions.find((division) => division.id === program.id_divisi)?.nama}</p>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        <aside className="ink-card flex flex-col justify-between bg-[#0B1938] p-6 text-white lg:col-span-4">
-          <div>
-            <p className="text-xs text-[#B8CBE8]">6 Divisi HIMAKALA</p>
-
-            <span className="mt-4 inline-block rounded-lg bg-[#FAD956] px-3 py-1 text-xs font-bold text-[#0B1938] ink-border">
-              Transparansi Kas
-            </span>
-
-            <h2 className="mt-3.5 font-display text-xl font-bold leading-snug text-white">
-              Realisasi: {formatRupiah(totalRealisasiApproved)}
-            </h2>
-          </div>
-
-          <div className="mt-6">
-            <p className="text-xs text-[#B8CBE8]">
-              BPH • LN • DN • Medinfo • PSDM • RSTEK
-            </p>
-            <div className="mt-2.5 flex items-center -space-x-2">
-              {divisions.slice(0, 4).map((d) => (
-                <InitialAvatar key={d.id} name={d.nama} bg="bg-[#C8ECFA]" />
+                  <ArrowUpRight size={20} aria-hidden="true" />
+                </Link>
               ))}
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#FAD956] text-xs font-bold text-[#0B1938] ink-border">
-                6
-              </span>
             </div>
+          </DataStateView>
+        </div>
+      </section>
 
-            <button
-              type="button"
-              onClick={() => navigate("/transparansi")}
-              className="mt-5 w-full min-h-[44px] rounded-xl bg-[#026E9C] px-4 py-2.5 text-xs font-bold text-white ink-border hover:bg-[#01587E]"
-            >
-              Rincian kas
+      {!currentUser && (
+        <section id="bergabung" className="portal-container home-section" data-journey-section aria-labelledby="join-title">
+          <div className="home-join" data-home-reveal>
+            <div>
+              <h2 id="join-title">Jadi bagian dari HIMAKALA.</h2>
+              <p>Gunakan email kampus PENS untuk mendaftar sebagai anggota.</p>
+            </div>
+            <button type="button" onClick={onRegister} className="portal-button portal-button-primary">
+              Daftar anggota <ArrowUpRight size={19} aria-hidden="true" />
             </button>
           </div>
-        </aside>
-      </section>
+        </section>
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import {
   INITIAL_ACTIVITY_LOGS,
   INITIAL_ASPIRATIONS,
@@ -23,6 +23,7 @@ import {
   isValidNrp,
   isValidStudentPensEmail,
 } from "@/lib/utils";
+import { insertConfirmed, type SaveResult } from "@/services/confirmed-save";
 import { isSupabaseConfigured, supabase } from "@/services/supabase-client";
 import type {
   Anggaran,
@@ -48,6 +49,14 @@ import type {
 } from "@/types/entities";
 
 export type UIStateSimulation = "normal" | "loading" | "empty" | "error";
+
+const portalTables = [
+  "divisi", "periode", "proker", "anggaran", "dokumen", "berita",
+  "pengurus", "aspirasi", "pengguna", "galeri",
+] as const;
+
+type PortalTable = typeof portalTables[number];
+type ReadState = Exclude<UIStateSimulation, "empty">;
 
 const STORAGE_KEY = "himakala_portal_state_v2_dynamic";
 
@@ -76,6 +85,33 @@ function loadStoredState(): Partial<StoredPortalState> {
   }
 }
 
+function saveLocalRecord<Key extends "users" | "aspirations" | "registrations">(
+  key: Key,
+  record: StoredPortalState[Key][number],
+  initialRecords: StoredPortalState[Key],
+  session?: Pengguna,
+) {
+  try {
+    const stored = loadStoredState();
+    const records = stored[key] ?? initialRecords;
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      ...stored,
+      [key]: [record, ...records.filter((entry) => entry.id !== record.id)],
+      ...(session ? { currentUser: session } : {}),
+    }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const localSaveError = "Data belum tersimpan. Periksa izin atau ruang penyimpanan browser, lalu coba lagi.";
+
+function mergeConfirmed<T extends { id: string }>(rows: T[], confirmed: Map<string, T>) {
+  const ids = new Set(rows.map((row) => row.id));
+  return [...Array.from(confirmed.values()).filter((row) => !ids.has(row.id)), ...rows];
+}
+
 interface HimakalaStoreContextValue {
   periods: Periode[];
   selectedPeriodId: string;
@@ -93,10 +129,9 @@ interface HimakalaStoreContextValue {
   users: Pengguna[];
   activityLogs: LogAktivitas[];
 
-  searchQuery: string;
-  setSearchQuery: (q: string) => void;
   uiState: UIStateSimulation;
   setUiState: (state: UIStateSimulation) => void;
+  dataView: (...tables: PortalTable[]) => { state: UIStateSimulation; onRetry: () => void };
 
   // Status Supabase
   isCloudConnected: boolean;
@@ -119,7 +154,7 @@ interface HimakalaStoreContextValue {
     confirmPassword: string;
     prodi?: ProdiLamongan;
     autoLogin?: boolean;
-  }) => Promise<{ ok: boolean; error?: string; user?: Pengguna }>;
+  }, submissionId: string) => Promise<SaveResult<Pengguna>>;
   appointMemberAsPengurus: (payload: {
     userId: string;
     peran: Exclude<PeranPengguna, "anggota">;
@@ -153,7 +188,7 @@ interface HimakalaStoreContextValue {
     anonim: boolean;
     nama_pengirim?: string;
     kontak_opsional?: string;
-  }) => Aspirasi;
+  }, submissionId: string) => Promise<SaveResult<Aspirasi>>;
   registerForProker: (payload: {
     id_proker: string;
     nama: string;
@@ -162,7 +197,7 @@ interface HimakalaStoreContextValue {
     peran_dipilih: "Peserta" | "Panitia";
     kontak: string;
     alasan: string;
-  }) => Pendaftaran;
+  }, submissionId: string) => Promise<SaveResult<Pendaftaran>>;
 
   // CRUD Proker (Otomatis cek tanpa izin vs butuh izin Ketua Divisi)
   createProker: (payload: {
@@ -240,6 +275,10 @@ const HimakalaStoreContext = createContext<HimakalaStoreContextValue | null>(nul
 
 export function HimakalaStoreProvider({ children }: { children: React.ReactNode }) {
   const initialStored = loadStoredState();
+  const inFlight = useRef(new Set<PortalTable>());
+  const loadPortalTables = useRef<((tables: PortalTable[]) => void) | null>(null);
+  const confirmedUsers = useRef(new Map<string, Pengguna>());
+  const confirmedAspirations = useRef(new Map<string, Aspirasi>());
 
   const [periods, setPeriods] = useState<Periode[]>(INITIAL_PERIODS);
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>("periode-2026-2027");
@@ -277,90 +316,142 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
     initialStored.activityLogs ?? INITIAL_ACTIVITY_LOGS
   );
 
-  const [searchQuery, setSearchQuery] = useState<string>("");
   const [uiState, setUiState] = useState<UIStateSimulation>("normal");
+  const [readStates, setReadStates] = useState(() =>
+    new Map<PortalTable, ReadState>(portalTables.map((table) => [table, supabase ? "loading" : "normal"]))
+  );
+
+  function dataView(...tables: PortalTable[]) {
+    const failed = tables.filter((table) => readStates.get(table) === "error");
+    const state: UIStateSimulation = uiState !== "normal" ? uiState : failed.length > 0 ? "error" :
+      tables.some((table) => readStates.get(table) === "loading") ? "loading" : "normal";
+    return {
+      state,
+      onRetry: () => {
+        setUiState("normal");
+        loadPortalTables.current?.(failed);
+      },
+    };
+  }
   const [currentUser, setCurrentUser] = useState<Pengguna | null>(
     initialStored.currentUser ?? null
   );
 
-  // Sinkronisasi data awal dari Supabase jika koneksi aktif
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) return;
+    if (!supabase) return;
+    const client = supabase;
+    const activeRequests = inFlight.current;
+    const controllers = new Set<AbortController>();
+    let disposed = false;
+    let loadedDivisions = INITIAL_DIVISIONS;
+    let divisionRead: Promise<void> | undefined;
 
-    async function fetchFromSupabase() {
+    function updateStatus(table: PortalTable, status: ReadState) {
+      setReadStates((previous) => new Map(previous).set(table, status));
+    }
+
+    async function read(table: PortalTable) {
+      if (activeRequests.has(table)) return;
+      activeRequests.add(table);
+      updateStatus(table, "loading");
+      const controller = new AbortController();
+      controllers.add(controller);
+      const timeout = setTimeout(() => controller.abort(), 12000);
+
       try {
-        const [
-          divsRes,
-          periodsRes,
-          prokersRes,
-          budgetsRes,
-          docsRes,
-          newsRes,
-          memsRes,
-          aspsRes,
-          usersRes,
-        ] = await Promise.all([
-          supabase!.from("divisi").select("*"),
-          supabase!.from("periode").select("*"),
-          supabase!.from("proker").select("*"),
-          supabase!.from("anggaran").select("*"),
-          supabase!.from("dokumen").select("*"),
-          supabase!.from("berita").select("*"),
-          supabase!.from("pengurus").select("*"),
-          supabase!.from("aspirasi").select("*"),
-          supabase!.from("pengguna").select("*"),
-        ]);
+        const { data, error } = await client.from(table).select("*").abortSignal(controller.signal);
+        if (disposed) return;
+        if (error || !Array.isArray(data)) {
+          updateStatus(table, "error");
+          return;
+        }
 
-        const loadedDivs =
-          divsRes.data && divsRes.data.length > 0
-            ? (divsRes.data as Divisi[])
-            : INITIAL_DIVISIONS;
-
-        if (divsRes.data && divsRes.data.length > 0) {
-          setDivisions(loadedDivs);
+        switch (table) {
+          case "divisi":
+            loadedDivisions = data.length > 0 ? data as Divisi[] : INITIAL_DIVISIONS;
+            setDivisions(loadedDivisions);
+            break;
+          case "periode": {
+            const loaded = data as Periode[];
+            if (loaded.length > 0) {
+              setPeriods(loaded);
+              setSelectedPeriodId((current) =>
+                loaded.find((period) => period.status_aktif)?.id ??
+                (loaded.some((period) => period.id === current) ? current : loaded[0].id)
+              );
+            }
+            break;
+          }
+          case "proker": setProkers(data as Proker[]); break;
+          case "anggaran": setBudgets(data as Anggaran[]); break;
+          case "dokumen": setDocuments(data as Dokumen[]); break;
+          case "berita": setNewsList(data as Berita[]); break;
+          case "pengurus": setMembers(data as Pengurus[]); break;
+          case "galeri": setGallery(data as Galeri[]); break;
+          case "aspirasi":
+            setAspirations(mergeConfirmed(data as Aspirasi[], confirmedAspirations.current));
+            break;
+          case "pengguna": {
+            await divisionRead;
+            if (disposed) return;
+            if (data.length === 0) break;
+            const mappedUsers: Pengguna[] = data.map((u: Record<string, unknown>) => {
+              const matchedDiv = loadedDivisions.find((d) => d.id === u.id_divisi);
+              const role = (u.peran as PeranPengguna) || "anggota";
+              const fallbackSlug: DivisiSlug | undefined =
+                role === "ketua_himakala" || role === "sekretaris" || role === "bendahara"
+                  ? "bph"
+                  : matchedDiv?.slug;
+              const emailStr = String(u.email || "");
+              return {
+                id: String(u.id),
+                nrp: u.nrp ? String(u.nrp) : undefined,
+                no_wa: u.no_wa ? String(u.no_wa) : undefined,
+                prodi: (u.prodi as ProdiLamongan) || detectProdiFromEmail(emailStr),
+                nama: String(u.nama || formatNameFromCampusEmail(emailStr)),
+                email: emailStr,
+                password: u.password ? String(u.password) : "himakala123",
+                peran: role,
+                id_divisi: u.id_divisi ? String(u.id_divisi) : null,
+                divisi_slug: matchedDiv?.slug || fallbackSlug,
+                status: u.status_aktif === false ? "nonaktif" : "aktif",
+              };
+            });
+            setUsers(mergeConfirmed(mappedUsers, confirmedUsers.current));
+            break;
+          }
         }
-        if (periodsRes.data && periodsRes.data.length > 0) {
-          setPeriods(periodsRes.data as Periode[]);
-          const active = periodsRes.data.find((p) => p.status_aktif);
-          if (active) setSelectedPeriodId(active.id);
+        updateStatus(table, "normal");
+      } catch {
+        if (!disposed) updateStatus(table, "error");
+      } finally {
+        clearTimeout(timeout);
+        controllers.delete(controller);
+        if (!disposed) {
+          activeRequests.delete(table);
+          if (table === "pengguna") confirmedUsers.current.clear();
+          if (table === "aspirasi") confirmedAspirations.current.clear();
         }
-        if (prokersRes.data) setProkers(prokersRes.data as Proker[]);
-        if (budgetsRes.data) setBudgets(budgetsRes.data as Anggaran[]);
-        if (docsRes.data) setDocuments(docsRes.data as Dokumen[]);
-        if (newsRes.data) setNewsList(newsRes.data as Berita[]);
-        if (memsRes.data) setMembers(memsRes.data as Pengurus[]);
-        if (aspsRes.data) setAspirations(aspsRes.data as Aspirasi[]);
-        if (usersRes.data && usersRes.data.length > 0) {
-          const mappedUsers: Pengguna[] = usersRes.data.map((u: Record<string, unknown>) => {
-            const matchedDiv = loadedDivs.find((d) => d.id === u.id_divisi);
-            const role = (u.peran as PeranPengguna) || "anggota";
-            const fallbackSlug: DivisiSlug | undefined =
-              role === "ketua_himakala" || role === "sekretaris" || role === "bendahara"
-                ? "bph"
-                : matchedDiv?.slug;
-            const emailStr = String(u.email || "");
-            return {
-              id: String(u.id),
-              nrp: u.nrp ? String(u.nrp) : undefined,
-              no_wa: u.no_wa ? String(u.no_wa) : undefined,
-              prodi: (u.prodi as ProdiLamongan) || detectProdiFromEmail(emailStr),
-              nama: String(u.nama || formatNameFromCampusEmail(emailStr)),
-              email: emailStr,
-              password: u.password ? String(u.password) : "himakala123",
-              peran: role,
-              id_divisi: u.id_divisi ? String(u.id_divisi) : null,
-              divisi_slug: matchedDiv?.slug || fallbackSlug,
-              status: u.status_aktif === false ? "nonaktif" : "aktif",
-            };
-          });
-          setUsers(mappedUsers);
-        }
-      } catch (err) {
-        console.warn("Gagal memuat data dari Supabase, fallback ke state lokal:", err);
       }
     }
 
-    fetchFromSupabase();
+    function load(tables: PortalTable[]) {
+      if (tables.includes("divisi") && !activeRequests.has("divisi")) {
+        divisionRead = read("divisi");
+      }
+      for (const table of tables) {
+        if (table !== "divisi") void read(table);
+      }
+    }
+
+    loadPortalTables.current = load;
+    load([...portalTables]);
+    return () => {
+      disposed = true;
+      loadPortalTables.current = null;
+      for (const controller of controllers) controller.abort();
+      activeRequests.clear();
+    };
   }, []);
 
   // Simpan ke localStorage sebagai cache offline
@@ -379,7 +470,11 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
       activityLogs,
       currentUser,
     };
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
+    } catch {
+      // A cache failure must not hide a form error or undo a confirmed server write.
+    }
   }, [
     users,
     members,
@@ -550,7 +645,7 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
     confirmPassword: string;
     prodi?: ProdiLamongan;
     autoLogin?: boolean;
-  }): Promise<{ ok: boolean; error?: string; user?: Pengguna }> {
+  }, submissionId: string): Promise<SaveResult<Pengguna>> {
     const cleanNrp = payload.nrp.trim();
     const cleanWa = payload.no_wa.replace(/[\s-]/g, "").trim();
     const cleanEmail = payload.email.trim().toLowerCase();
@@ -601,8 +696,9 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
       };
     }
 
-    const duplicateEmail = users.some(
-      (u) => u.email.toLowerCase() === cleanEmail
+    const knownUsers = supabase ? users : loadStoredState().users ?? users;
+    const duplicateEmail = knownUsers.some(
+      (u) => u.id !== submissionId && u.email.toLowerCase() === cleanEmail
     );
     if (duplicateEmail) {
       return {
@@ -611,7 +707,7 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
       };
     }
 
-    const duplicateNrp = users.some((u) => u.nrp === cleanNrp);
+    const duplicateNrp = knownUsers.some((u) => u.id !== submissionId && u.nrp === cleanNrp);
     if (duplicateNrp) {
       return {
         ok: false,
@@ -626,7 +722,7 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
     const resolvedProdi = payload.prodi || detectProdiFromEmail(cleanEmail);
 
     const newMember: Pengguna = {
-      id: `usr-${Date.now()}`,
+      id: submissionId,
       nrp: cleanNrp,
       no_wa: cleanWa,
       prodi: resolvedProdi,
@@ -639,61 +735,37 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
       status: "aktif",
     };
 
-    setUsers((prev) => [newMember, ...prev]);
+    if (supabase) {
+      const result = await insertConfirmed<{ id: string }>(supabase, "pengguna", {
+        id: newMember.id,
+        nama: newMember.nama,
+        nrp: newMember.nrp,
+        no_wa: newMember.no_wa,
+        prodi: newMember.prodi,
+        email: newMember.email,
+        password: newMember.password,
+        peran: "anggota",
+        id_divisi: null,
+        status_aktif: true,
+      }, "id", "Registrasi belum dapat dikonfirmasi. Coba lagi.", "Email kampus atau NRP sudah terdaftar.");
+      if (!result.ok) return result;
+      if (inFlight.current.has("pengguna")) confirmedUsers.current.set(newMember.id, newMember);
+    } else if (!saveLocalRecord("users", newMember, users, payload.autoLogin === false ? undefined : newMember)) {
+      return { ok: false, error: localSaveError };
+    }
+
+    setUsers((prev) => [newMember, ...prev.filter((user) => user.id !== newMember.id)]);
     appendLog(
       `Registrasi Anggota Aktif HIMAKALA: ${newMember.nama} (${newMember.nrp})`,
       `anggota: ${newMember.email}`,
       payload.autoLogin === false ? currentUser : newMember
     );
 
-    if (isSupabaseConfigured && supabase) {
-      try {
-        const { data } = await supabase
-          .from("pengguna")
-          .insert([
-            {
-              nama: newMember.nama,
-              nrp: newMember.nrp,
-              no_wa: newMember.no_wa,
-              prodi: newMember.prodi,
-              email: newMember.email,
-              password: newMember.password,
-              peran: "anggota",
-              id_divisi: null,
-              status_aktif: true,
-            },
-          ])
-          .select("*")
-          .maybeSingle();
-
-        if (data?.id) {
-          newMember.id = String(data.id);
-          setUsers((prev) =>
-            prev.map((u) => (u.email === newMember.email ? { ...u, id: String(data.id) } : u))
-          );
-        }
-      } catch (err) {
-        console.warn("Insert registrasi anggota ke Supabase fallback ke kolom dasar:", err);
-        await supabase
-          .from("pengguna")
-          .insert([
-            {
-              nama: newMember.nama,
-              email: newMember.email,
-              password: newMember.password,
-              peran: "anggota",
-              id_divisi: null,
-              status_aktif: true,
-            },
-          ]);
-      }
-    }
-
     if (payload.autoLogin !== false) {
       setCurrentUser(newMember);
     }
 
-    return { ok: true, user: newMember };
+    return { ok: true, data: newMember };
   }
 
   /**
@@ -927,7 +999,7 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
       password: payload.password,
       confirmPassword: payload.confirmPassword ?? payload.password,
       autoLogin: false,
-    });
+    }, crypto.randomUUID());
   }
 
   async function deleteUserAccount(userId: string) {
@@ -1015,17 +1087,16 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
     }
   }
 
-  function submitAspiration(payload: {
+  async function submitAspiration(payload: {
     kategori: string;
     isi: string;
     anonim: boolean;
     nama_pengirim?: string;
     kontak_opsional?: string;
-  }): Aspirasi {
-    const code = generateTrackingCode(2026);
-    const newRecord: Aspirasi = {
-      id: `asp-${Date.now()}`,
-      nomor_pelacakan: code,
+  }, submissionId: string): Promise<SaveResult<Aspirasi>> {
+    let newRecord: Aspirasi = {
+      id: submissionId,
+      nomor_pelacakan: generateTrackingCode(new Date().getFullYear()),
       kategori: payload.kategori,
       isi: payload.isi.trim(),
       anonim: payload.anonim,
@@ -1036,26 +1107,30 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
       tanggal_kirim: todayStr(),
       tanggal_respon: null,
     };
-    setAspirations((prev) => [newRecord, ...prev]);
-
-    if (isSupabaseConfigured && supabase) {
-      supabase.from("aspirasi").insert([{
-        nomor_pelacakan: newRecord.nomor_pelacakan,
-        kategori: newRecord.kategori,
-        isi: newRecord.isi,
-        anonim: newRecord.anonim,
-        nama_pengirim: newRecord.nama_pengirim,
-        kontak_opsional: newRecord.kontak_opsional,
-        status: newRecord.status,
-      }]).then(({ error }) => {
-        if (error) console.error("Supabase insert aspirasi error:", error);
-      });
+    if (supabase) {
+      const result = await insertConfirmed<Aspirasi>(
+        supabase, "aspirasi", { ...newRecord },
+        "id,nomor_pelacakan,kategori,isi,anonim,nama_pengirim,kontak_opsional,status,tanggapan,tanggal_kirim,tanggal_respon",
+        "Penyimpanan aspirasi belum dapat dikonfirmasi. Coba lagi.",
+      );
+      if (!result.ok) return result;
+      newRecord = result.data;
+      if (inFlight.current.has("aspirasi")) confirmedAspirations.current.set(newRecord.id, newRecord);
+    } else {
+      const existing = loadStoredState().aspirations ?? aspirations;
+      while (existing.some((record) => record.nomor_pelacakan === newRecord.nomor_pelacakan)) {
+        newRecord.nomor_pelacakan = generateTrackingCode(new Date().getFullYear());
+      }
+      if (!saveLocalRecord("aspirations", newRecord, aspirations)) {
+        return { ok: false, error: localSaveError };
+      }
     }
 
-    return newRecord;
+    setAspirations((prev) => [newRecord, ...prev.filter((record) => record.id !== newRecord.id)]);
+    return { ok: true, data: newRecord };
   }
 
-  function registerForProker(payload: {
+  async function registerForProker(payload: {
     id_proker: string;
     nama: string;
     nrp: string;
@@ -1063,29 +1138,27 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
     peran_dipilih: "Peserta" | "Panitia";
     kontak: string;
     alasan: string;
-  }): Pendaftaran {
-    const created: Pendaftaran = {
-      id: `reg-${Date.now()}`,
+  }, submissionId: string): Promise<SaveResult<Pendaftaran>> {
+    let created: Pendaftaran = {
+      id: submissionId,
       ...payload,
       tanggal_daftar: todayStr(),
     };
-    setRegistrations((prev) => [created, ...prev]);
 
-    if (isSupabaseConfigured && supabase) {
-      supabase.from("pendaftaran").insert([{
-        id_proker: created.id_proker,
-        nama: created.nama,
-        nrp: created.nrp,
-        prodi: created.prodi,
-        peran_dipilih: created.peran_dipilih,
-        kontak: created.kontak,
-        alasan: created.alasan,
-      }]).then(({ error }) => {
-        if (error) console.error("Supabase insert pendaftaran error:", error);
-      });
+    if (supabase) {
+      const result = await insertConfirmed<Pendaftaran>(
+        supabase, "pendaftaran", { ...created },
+        "id,id_proker,nama,nrp,prodi,peran_dipilih,kontak,alasan,tanggal_daftar",
+        "Pendaftaran kegiatan belum dapat dikonfirmasi. Coba lagi.",
+      );
+      if (!result.ok) return result;
+      created = result.data;
+    } else if (!saveLocalRecord("registrations", created, registrations)) {
+      return { ok: false, error: localSaveError };
     }
 
-    return created;
+    setRegistrations((prev) => [created, ...prev.filter((record) => record.id !== created.id)]);
+    return { ok: true, data: created };
   }
 
   // ==========================================================================
@@ -1642,10 +1715,9 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
         registrations,
         users,
         activityLogs,
-        searchQuery,
-        setSearchQuery,
         uiState,
         setUiState,
+        dataView,
         isCloudConnected: isSupabaseConfigured,
         currentUser,
         isKepengurusan,

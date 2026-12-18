@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import {
   BrowserRouter,
   Navigate,
@@ -6,18 +6,28 @@ import {
   Routes,
   useLocation,
 } from "react-router-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AppShell } from "@/components/layout/AppShell";
-import { AdminPanelPage } from "@/pages/admin/AdminPanelPage";
-import { AspirationPage } from "@/pages/public/AspirationPage";
 import { HomePage } from "@/pages/public/HomePage";
-import { NewsGalleryPage } from "@/pages/public/NewsGalleryPage";
-import { OrganizationPage } from "@/pages/public/OrganizationPage";
-import { ProkerPage } from "@/pages/public/ProkerPage";
-import { TransparencyPage } from "@/pages/public/TransparencyPage";
 import { HimakalaStoreProvider } from "@/services/himakala-store";
 
-const queryClient = new QueryClient();
+const AdminPanelPage = lazy(() =>
+  import("@/pages/admin/AdminPanelPage").then((module) => ({ default: module.AdminPanelPage }))
+);
+const AspirationPage = lazy(() =>
+  import("@/pages/public/AspirationPage").then((module) => ({ default: module.AspirationPage }))
+);
+const NewsGalleryPage = lazy(() =>
+  import("@/pages/public/NewsGalleryPage").then((module) => ({ default: module.NewsGalleryPage }))
+);
+const OrganizationPage = lazy(() =>
+  import("@/pages/public/OrganizationPage").then((module) => ({ default: module.OrganizationPage }))
+);
+const ProkerPage = lazy(() =>
+  import("@/pages/public/ProkerPage").then((module) => ({ default: module.ProkerPage }))
+);
+const TransparencyPage = lazy(() =>
+  import("@/pages/public/TransparencyPage").then((module) => ({ default: module.TransparencyPage }))
+);
 
 function RouteTitleUpdater() {
   const location = useLocation();
@@ -48,36 +58,38 @@ function RouteTitleUpdater() {
 
 export default function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <HimakalaStoreProvider>
-        <BrowserRouter>
-          <RouteTitleUpdater />
-          <AppShell>
-            <Routes>
-              <Route path="/" element={<HomePage />} />
-              <Route path="/proker" element={<ProkerPage />} />
-              <Route path="/proker/:slug" element={<ProkerPage />} />
-              <Route path="/transparansi" element={<TransparencyPage />} />
-              <Route path="/transparansi/keuangan" element={<TransparencyPage />} />
-              <Route path="/transparansi/dokumen" element={<TransparencyPage />} />
-              <Route path="/organisasi" element={<OrganizationPage />} />
-              <Route path="/tentang" element={<OrganizationPage />} />
-              <Route path="/tentang/struktur" element={<OrganizationPage />} />
-              <Route path="/tentang/arsip" element={<OrganizationPage />} />
-              <Route path="/berita" element={<NewsGalleryPage />} />
-              <Route path="/galeri" element={<NewsGalleryPage />} />
-              <Route path="/aspirasi" element={<AspirationPage />} />
-              <Route path="/aspirasi/kirim" element={<AspirationPage />} />
-              <Route path="/aspirasi/lacak" element={<AspirationPage />} />
-              <Route path="/kontak" element={<OrganizationPage />} />
-              <Route path="/admin" element={<AdminPanelPage />} />
-              <Route path="/admin/*" element={<AdminPanelPage />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </AppShell>
-        </BrowserRouter>
-      </HimakalaStoreProvider>
-    </QueryClientProvider>
+    <HimakalaStoreProvider>
+      <BrowserRouter>
+        <RouteTitleUpdater />
+        <AppShell>
+          {(openRegistration) => (
+            <Suspense fallback={<p role="status" className="py-8 text-center text-sm font-medium text-muted">Memuat halaman…</p>}>
+              <Routes>
+                <Route path="/" element={<HomePage onRegister={openRegistration} />} />
+                <Route path="/proker" element={<ProkerPage />} />
+                <Route path="/proker/:slug" element={<ProkerPage />} />
+                <Route path="/transparansi" element={<TransparencyPage />} />
+                <Route path="/transparansi/keuangan" element={<TransparencyPage />} />
+                <Route path="/transparansi/dokumen" element={<TransparencyPage />} />
+                <Route path="/organisasi" element={<OrganizationPage />} />
+                <Route path="/tentang" element={<OrganizationPage />} />
+                <Route path="/tentang/struktur" element={<OrganizationPage />} />
+                <Route path="/tentang/arsip" element={<OrganizationPage />} />
+                <Route path="/berita" element={<NewsGalleryPage />} />
+                <Route path="/galeri" element={<NewsGalleryPage />} />
+                <Route path="/aspirasi" element={<AspirationPage />} />
+                <Route path="/aspirasi/kirim" element={<AspirationPage />} />
+                <Route path="/aspirasi/lacak" element={<AspirationPage />} />
+                <Route path="/kontak" element={<OrganizationPage />} />
+                <Route path="/admin" element={<AdminPanelPage />} />
+                <Route path="/admin/*" element={<AdminPanelPage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
+          )}
+        </AppShell>
+      </BrowserRouter>
+    </HimakalaStoreProvider>
   );
 }
 

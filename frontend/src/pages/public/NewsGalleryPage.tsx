@@ -1,193 +1,173 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { X } from "lucide-react";
+import { ArrowUpRight, Camera, Newspaper, X } from "lucide-react";
+import newsArt from "@/assets/kartu-berita.webp";
 import { DataStateView } from "@/components/shared/DataStateView";
-import { formatTanggal, getPastelSurfaceClass } from "@/lib/utils";
+import { PixelBar, PixelIntro } from "@/components/shared/PixelPanels";
+import { formatTanggal } from "@/lib/utils";
 import { useHimakalaStore } from "@/services/himakala-store";
 import type { Berita } from "@/types/entities";
 
-export function NewsGalleryPage() {
-  const {
-    newsList,
-    gallery,
-    prokers,
-    searchQuery,
-    setSearchQuery,
-    uiState,
-    setUiState,
-  } = useHimakalaStore();
+const categories = ["all", "Transparansi", "Kegiatan", "Pengumuman"];
 
-  const [selectedCategory, setSelectedCategory] = useState<string>("all");
+export function NewsGalleryPage() {
+  const { newsList, gallery, prokers, dataView } = useHimakalaStore();
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState("all");
   const [activeArticle, setActiveArticle] = useState<Berita | null>(null);
+  const dialogTrigger = useRef<HTMLButtonElement | null>(null);
+  const articleDialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setActiveArticle(null);
-    }
-    if (activeArticle) window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    const dialog = articleDialog.current;
+    if (activeArticle && dialog && !dialog.open) dialog.showModal();
   }, [activeArticle]);
 
-  const categories = ["all", "Transparansi", "Kegiatan", "Pengumuman"];
-
-  const filteredNews = newsList.filter((n) => {
-    if (!n.status_terbit) return false;
-    const matchCat =
-      selectedCategory === "all" || n.kategori === selectedCategory;
-    const q = searchQuery.trim().toLowerCase();
-    const matchQuery = !q || n.judul.toLowerCase().includes(q);
-    return matchCat && matchQuery;
-  });
+  const query = searchQuery.trim().toLowerCase();
+  const hasFilters = selectedCategory !== "all" || Boolean(query);
+  const filteredNews = newsList.filter((article) =>
+    article.status_terbit &&
+    (selectedCategory === "all" || article.kategori === selectedCategory) &&
+    (!query || article.judul.toLowerCase().includes(query))
+  );
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-bold text-[#0B1938]">
-          Berita &amp; galeri
-        </h1>
+    <div className="pixel-page pixel-page-news space-y-7">
+      <PixelIntro
+        title="Berita & galeri"
+        description="Baca pengumuman terbaru dan telusuri dokumentasi kegiatan HIMAKALA."
+        image={newsArt}
+      />
 
-        <div className="flex flex-wrap gap-2">
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setSelectedCategory(cat)}
-              className={`min-h-[36px] rounded-full px-3.5 py-1 text-xs font-bold ink-border ${
-                selectedCategory === cat
-                  ? "bg-[#0B1938] text-white"
-                  : "bg-white text-[#0B1938] hover:bg-[#FAD956]"
-              }`}
-            >
-              {cat === "all" ? "Semua" : cat}
-            </button>
-          ))}
+      <div className="pixel-toolbar pixel-arrive">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div aria-label="Kategori berita" role="group" className="pixel-filters">
+            {categories.map((category) => (
+              <button
+                key={category}
+                type="button"
+                aria-pressed={selectedCategory === category}
+                onClick={() => setSelectedCategory(category)}
+                className="pixel-chip"
+              >
+                {category === "all" ? "Semua" : category}
+              </button>
+            ))}
+          </div>
+          <input
+            aria-label="Cari berita"
+            type="search"
+            placeholder="Cari berita"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            className="portal-search pixel-search w-full sm:w-64"
+          />
         </div>
       </div>
 
       <DataStateView
-        state={uiState}
+        {...dataView("berita")}
         isEmpty={filteredNews.length === 0}
-        emptyTitle="Berita belum tersedia"
-        emptyDescription="Pilih kategori lain."
-        onResetState={() => {
+        emptyTitle={hasFilters ? "Tidak ada berita yang cocok" : "Berita belum tersedia"}
+        emptyDescription={hasFilters ? "Coba kata kunci atau kategori lain." : "Berita yang dipublikasikan akan muncul di sini."}
+        emptyActionLabel={hasFilters ? "Hapus filter" : undefined}
+        onResetState={hasFilters ? () => {
           setSelectedCategory("all");
           setSearchQuery("");
-          setUiState("normal");
-        }}
+        } : undefined}
       >
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          {filteredNews.map((item, idx) => {
-            const colors: Array<"amber" | "lavender" | "sky"> = [
-              "amber",
-              "lavender",
-              "sky",
-            ];
-            const surface = getPastelSurfaceClass(colors[idx % colors.length]);
-            return (
-              <article
-                key={item.id}
-                className={`ink-card flex flex-col justify-between p-5 ${surface}`}
-              >
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="rounded-lg bg-[#0B1938] px-2.5 py-1 text-xs font-bold text-white">
-                      {item.kategori}
-                    </span>
-                    <span className="text-xs font-semibold text-[#0B1938]">
-                      {formatTanggal(item.tanggal)}
-                    </span>
-                  </div>
-                  <h2 className="mt-3.5 font-display text-lg font-bold leading-snug text-[#0B1938]">
-                    {item.judul}
-                  </h2>
-                </div>
-
-                <div className="mt-5 flex items-center justify-between">
-                  <span className="text-xs font-medium text-[#0B1938]">
-                    {item.penulis}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setActiveArticle(item)}
-                    className="min-h-[36px] rounded-xl bg-[#026E9C] px-3.5 py-1.5 text-xs font-bold text-white ink-border hover:bg-[#01587E]"
-                  >
-                    Baca
+        <div className="pixel-grid">
+          {filteredNews.map((article) => (
+            <article key={article.id} className="pixel-panel pixel-card">
+              <PixelBar icon={Newspaper}>
+                <span>{article.kategori}</span>
+                <time dateTime={article.tanggal}>{formatTanggal(article.tanggal)}</time>
+              </PixelBar>
+              <div className="pixel-card-body">
+                <h2 className="pixel-panel-title">{article.judul}</h2>
+                {article.ringkasan && <p className="line-clamp-3">{article.ringkasan}</p>}
+                <div className="mt-auto flex w-full flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-semibold">{article.penulis}</span>
+                  <button type="button" onClick={(event) => {
+                      dialogTrigger.current = event.currentTarget;
+                      setActiveArticle(article);
+                    }} className="pixel-action">
+                    Baca <ArrowUpRight size={16} aria-hidden="true" />
                   </button>
                 </div>
-              </article>
-            );
-          })}
+              </div>
+            </article>
+          ))}
         </div>
       </DataStateView>
 
-      {/* Galeri Ringkas */}
-      <div className="ink-card bg-white p-5">
-        <h2 className="font-display text-lg font-bold text-[#0B1938]">
-          Dokumentasi kegiatan
-        </h2>
-        <div className="mt-3 divide-y divide-[#0B1938]/10">
-          {gallery.map((g, idx) => {
-            const linked = prokers.find((p) => p.id === g.id_proker);
-            return (
-              <div
-                key={g.id}
-                className="flex flex-wrap items-center justify-between gap-2 py-3"
-              >
-                <div>
-                  <p className="font-display text-xs font-bold text-[#0B1938] sm:text-sm">
-                    {String(idx + 1).padStart(2, "0")}. {g.judul_kegiatan}
-                  </p>
-                  <p className="text-xs text-[#3B4E73]">
-                    {g.divisi_nama} · {formatTanggal(g.tanggal)}
-                  </p>
-                </div>
-                {linked && (
-                  <Link
-                    to={`/proker/${linked.slug}`}
-                    className="rounded-xl bg-[#FAD956] px-3 py-1.5 text-xs font-bold text-[#0B1938] ink-border"
-                  >
-                    Proker
-                  </Link>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {activeArticle && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-news-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1938]/60 p-4"
-        >
-          <div className="ink-card w-full max-w-md bg-[#F5F8FC] p-6 shadow-[0_10px_0_#0B1938]">
-            <div className="flex items-center justify-between">
-              <span className="rounded-lg bg-[#FAD956] px-3 py-1 text-xs font-bold text-[#0B1938] ink-border">
-                {activeArticle.kategori}
-              </span>
-              <button
-                type="button"
-                onClick={() => setActiveArticle(null)}
-                aria-label="Tutup"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-white ink-border"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+      <section aria-labelledby="galeri-kegiatan" className="pixel-panel pixel-arrive" data-tone="sky">
+        <PixelBar icon={Camera}><h2 id="galeri-kegiatan" className="pixel-panel-title">Dokumentasi kegiatan</h2></PixelBar>
+        <div className="pixel-content">
+          <DataStateView
+            {...dataView("galeri")}
+            isEmpty={gallery.length === 0}
+            emptyTitle="Belum ada dokumentasi"
+            emptyDescription="Dokumentasi yang dipublikasikan akan muncul di sini."
+            emptyContent={<p className="text-sm text-muted">Dokumentasi yang dipublikasikan akan muncul di sini.</p>}
+          >
+            <div className="divide-y divide-ink/15">
+              {gallery.map((item) => {
+                const program = prokers.find((entry) => entry.id === item.id_proker);
+                return (
+                  <article key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                    <div>
+                      <h3 className="font-bold">{item.judul_kegiatan}</h3>
+                      <p className="text-sm text-muted">
+                        {item.divisi_nama} · <time dateTime={item.tanggal}>{formatTanggal(item.tanggal)}</time>
+                      </p>
+                    </div>
+                    {program && (
+                      <Link to={`/proker/${program.slug}`} className="pixel-action">
+                        Proker <ArrowUpRight size={16} aria-hidden="true" />
+                      </Link>
+                    )}
+                  </article>
+                );
+              })}
             </div>
-            <h2
-              id="modal-news-title"
-              className="mt-3 font-display text-lg font-bold text-[#0B1938]"
-            >
-              {activeArticle.judul}
-            </h2>
-            <p className="mt-3 text-xs leading-relaxed text-[#0B1938]">
-              {activeArticle.isi}
-            </p>
-          </div>
+          </DataStateView>
         </div>
-      )}
+      </section>
+
+      <dialog
+        ref={articleDialog}
+        onClose={() => {
+          setActiveArticle(null);
+          dialogTrigger.current?.focus({ preventScroll: true });
+        }}
+        aria-labelledby="modal-news-title"
+        className="portal-dialog pixel-reading-dialog"
+      >
+        {activeArticle && (
+          <>
+            <PixelBar icon={Newspaper}>{activeArticle.kategori}</PixelBar>
+            <div className="pixel-content">
+              <div className="flex items-start justify-between gap-4">
+                <h2 id="modal-news-title" className="pixel-heading">{activeArticle.judul}</h2>
+                <button
+                  type="button"
+                  aria-label="Tutup"
+                  onClick={() => articleDialog.current?.close()}
+                  className="portal-icon-button shrink-0"
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
+              <p className="mt-2 text-sm text-muted">
+                {activeArticle.penulis} · {formatTanggal(activeArticle.tanggal)}
+              </p>
+              <p className="mt-4 whitespace-pre-wrap break-words leading-relaxed">{activeArticle.isi}</p>
+            </div>
+          </>
+        )}
+      </dialog>
     </div>
   );
 }

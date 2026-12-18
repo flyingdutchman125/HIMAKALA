@@ -219,7 +219,7 @@ HIMAKALA/
 │   ├── src/
 │   │   ├── assets/                             # Logo resmi HIMAKALA & PENS
 │   │   ├── components/
-│   │   │   ├── layout/AppShell.tsx             # Frame statis h-screen, sidebar dinamis, modal auth
+│   │   │   ├── layout/AppShell.tsx             # Navigasi responsif, menu pengurus, dialog autentikasi
 │   │   │   └── shared/DataStateView.tsx        # Indikator loading, empty state, & badge status
 │   │   ├── data/initial-data.ts                # Definisi 6 divisi resmi (tanpa data dummy)
 │   │   ├── lib/utils.ts                        # Format Rupiah, validasi NRP/WA/Email, RBAC helpers
@@ -263,10 +263,11 @@ Antarmuka HIMAKALA dibangun mengikuti pedoman visual yang diadaptasi langsung da
 | **Royal Blue Shark** | `#D8E4FC` | Kartu divisi Luar Negeri, panel informasi sekunder | **13.57:1** dengan teks Deep Navy (Lulus AAA) |
 | **Cool Ice White** | `#F5F8FC` | Kanvas latar belakang utama aplikasi | **16.29:1** dengan teks Deep Navy (Lulus AAA) |
 
-### Prinsip Tata Letak Statis (Crisp Shell)
-- **Frame Luar Terkunci**: Elemen bingkai luar dan bilah navigasi vertikal diatur menggunakan kelas Tailwind `h-screen overflow-hidden` agar menu navigasi selalu tetap di tempat.
-- **Inner Scroll Only**: Hanya wadah konten utama (`<main id="main-content" className="overflow-y-auto">`) yang dapat digulir oleh pengguna.
-- **Zero Dummy Data**: Seluruh tabel operasional dimulai dari keadaan bersih (`[]`) untuk mencerminkan integritas data riil dari Supabase.
+### Tata Letak Portal
+
+- Navigasi publik berada di bagian atas. Pada layar kecil, tombol menu membuka daftar halaman dengan label lengkap.
+- Beranda memperkenalkan HIMAKALA, memberi akses langsung ke program dan pendaftaran, lalu menampilkan agenda berdasarkan data yang dipublikasikan.
+- Menu kepengurusan tampil di panel admin sesuai peran. Seluruh halaman mengikuti pengguliran dokumen.
 
 ---
 

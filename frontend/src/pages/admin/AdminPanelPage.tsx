@@ -1,10 +1,13 @@
 import React, { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Check, Edit3, Plus, Trash2, X } from "lucide-react";
+import { Check, Edit3, LockKeyhole, Plus, ShieldCheck, Trash2, X } from "lucide-react";
+import { useConfirmedSubmission } from "@/hooks/use-confirmed-submission";
+import { PixelBar } from "@/components/shared/PixelPanels";
 import { canCrudProkerWithoutPermission, formatRupiah, getRoleLabel } from "@/lib/utils";
 import { useHimakalaStore } from "@/services/himakala-store";
 import type {
   Berita,
+  Divisi,
   KategoriDokumen,
   PeranPengguna,
   ProdiLamongan,
@@ -24,6 +27,80 @@ type AdminTab =
   | "aspirasi"
   | "pengguna";
 
+type ProkerFilters = { query: string; status: StatusProker | "all" };
+const defaultProkerFilters: ProkerFilters = { query: "", status: "all" };
+
+function filterProkerList(rows: Proker[], divisions: Divisi[], filters: ProkerFilters) {
+  const words = filters.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const divisionNames = new Map(divisions.map((division) => [division.id, division.nama]));
+
+  return rows.filter((row) => {
+    if (filters.status !== "all" && row.status !== filters.status) return false;
+    const text = [row.judul, row.pic, row.pengusul_nama, divisionNames.get(row.id_divisi)]
+      .join(" ")
+      .toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}
+
+function ProkerListFilters({
+  listName, placeholder, filters, onChange, total, found,
+}: {
+  listName: string;
+  placeholder: string;
+  filters: ProkerFilters;
+  onChange: (filters: ProkerFilters) => void;
+  total: number;
+  found: number;
+}) {
+  const hasFilters = Boolean(filters.query.trim()) || filters.status !== "all";
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="min-w-0 flex-1 basis-48 text-xs font-semibold text-ink">
+          Cari {listName}
+          <input
+            type="search"
+            value={filters.query}
+            onChange={(event) => onChange({ ...filters, query: event.target.value })}
+            placeholder={placeholder}
+            className="mt-1 block min-h-[42px] w-full rounded-xl bg-[#F5F8FC] px-3 py-2 text-sm ink-border"
+          />
+        </label>
+        <label className="text-xs font-semibold text-ink">
+          Status program kerja
+          <select
+            value={filters.status}
+            onChange={(event) => onChange({ ...filters, status: event.target.value as ProkerFilters["status"] })}
+            className="mt-1 block min-h-[42px] w-full rounded-xl bg-[#F5F8FC] px-3 py-2 text-sm ink-border"
+          >
+            <option value="all">Semua status</option>
+            <option value="direncanakan">Direncanakan</option>
+            <option value="berjalan">Berjalan</option>
+            <option value="selesai">Selesai</option>
+            <option value="batal">Dibatalkan</option>
+          </select>
+        </label>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p role="status" aria-atomic="true" className="text-xs font-semibold text-muted">
+          {found} dari {total} {listName}
+        </p>
+        {hasFilters && (
+          <button
+            type="button"
+            onClick={() => onChange(defaultProkerFilters)}
+            className="min-h-[34px] rounded-xl bg-white px-2.5 py-1 text-xs font-bold text-ink ink-border hover:bg-[#FAD956]"
+          >
+            Hapus filter
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function AdminPanelPage() {
   const {
     divisions,
@@ -40,6 +117,7 @@ export function AdminPanelPage() {
     currentDivision,
     loginWithCredentials,
     registerMemberAccount,
+    isCloudConnected,
     appointMemberAsPengurus,
     toggleMemberActiveStatus,
     deleteUserAccount,
@@ -76,6 +154,7 @@ export function AdminPanelPage() {
   const [usrPassword, setUsrPassword] = useState("");
   const [usrConfirmPassword, setUsrConfirmPassword] = useState("");
   const [usrError, setUsrError] = useState("");
+  const { saving: isRegisteringMember, save: saveMember } = useConfirmedSubmission();
 
   // State Pengangkatan Pengurus dari Anggota Aktif (Khusus Ketua & Sekretaris)
   const [selectedCandidateId, setSelectedCandidateId] = useState("");
@@ -94,6 +173,8 @@ export function AdminPanelPage() {
   const [prokerDeskripsi, setProkerDeskripsi] = useState("");
   const [prokerStatus, setProkerStatus] = useState<StatusProker>("direncanakan");
   const [prokerProgres, setProkerProgres] = useState(0);
+  const [prokerFilters, setProkerFilters] = useState(defaultProkerFilters);
+  const [approvalFilters, setApprovalFilters] = useState(defaultProkerFilters);
 
   // State Keuangan
   const [budgetProkerId, setBudgetProkerId] = useState("");
@@ -123,90 +204,92 @@ export function AdminPanelPage() {
   // Jika User Biasa (Anggota HIMAKALA) atau Tamu mengakses /admin -> Tampilkan Form Login Kepengurusan
   if (!isKepengurusan || !currentUser) {
     return (
-      <div className="mx-auto max-w-sm rounded-[24px] bg-white p-6 ink-card">
-        <span className="rounded-full bg-[#FAD956] px-3 py-1 text-xs font-bold text-[#0B1938] ink-border">
-          Workspace Pengurus HIMAKALA
-        </span>
-        <h1 className="mt-3 font-display text-xl font-bold text-[#0B1938]">
-          Masuk ke Workspace
-        </h1>
-        <p className="mt-1 text-xs text-[#3B4E73]">
-          Halaman ini khusus Pengurus HIMAKALA. Syarat menjadi Pengurus adalah
-          berstatus <strong>Anggota Aktif HIMAKALA</strong> dan diangkat oleh{" "}
-          <strong>Ketua HIMAKALA</strong> atau <strong>Sekretaris</strong>.
-        </p>
-
-        {currentUser && currentUser.peran === "anggota" && (
-          <div className="mt-3 rounded-xl bg-[#C8ECFA] p-2.5 text-[11px] font-medium text-[#0B1938]">
-            Anda sedang login sebagai Anggota Biasa ({currentUser.nama} - NRP{" "}
-            {currentUser.nrp || "-"}). Hubungi Ketua atau Sekretaris BPH jika
-            Anda bertugas sebagai pengurus periode ini.
-          </div>
-        )}
-
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setLoginError("");
-            const res = await loginWithCredentials(loginEmail, loginPassword);
-            if (!res.ok) {
-              setLoginError(res.error || "Login gagal.");
-            }
-          }}
-          className="mt-4 space-y-3"
-        >
-          <div>
-            <label
-              htmlFor="page-login-email"
-              className="block text-xs font-bold text-[#0B1938]"
-            >
-              Email Kampus / Email Pengurus / NRP
-            </label>
-            <input
-              id="page-login-email"
-              type="text"
-              required
-              value={loginEmail}
-              onChange={(e) => setLoginEmail(e.target.value)}
-              placeholder="mozakiibrahim@it.student.pens.ac.id atau NRP"
-              className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-2 text-xs text-[#0B1938] ink-border"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="page-login-password"
-              className="block text-xs font-bold text-[#0B1938]"
-            >
-              Password
-            </label>
-            <input
-              id="page-login-password"
-              type="password"
-              required
-              value={loginPassword}
-              onChange={(e) => setLoginPassword(e.target.value)}
-              placeholder="••••••••"
-              className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-2 text-xs text-[#0B1938] ink-border"
-            />
-          </div>
-
-          {loginError && (
-            <p
-              role="alert"
-              className="rounded-xl bg-[#FEE2E2] p-2.5 text-xs font-bold text-[#0B1938]"
-            >
-              {loginError}
+      <div className="pixel-page pixel-admin">
+        <section className="pixel-panel pixel-arrive mx-auto max-w-lg" data-tone="amber">
+          <PixelBar icon={LockKeyhole}>Panel pengurus HIMAKALA</PixelBar>
+          <div className="pixel-content">
+            <h1 className="pixel-heading">Masuk ke panel pengurus</h1>
+            <p className="mt-2 text-sm text-muted">
+              Halaman ini khusus Pengurus HIMAKALA. Syarat menjadi Pengurus adalah
+              berstatus <strong>Anggota Aktif HIMAKALA</strong> dan diangkat oleh{" "}
+              <strong>Ketua HIMAKALA</strong> atau <strong>Sekretaris</strong>.
             </p>
-          )}
 
-          <button
-            type="submit"
-            className="w-full min-h-[42px] rounded-xl bg-[#026E9C] px-4 py-2 text-xs font-bold text-white ink-border"
-          >
-            Masuk
-          </button>
-        </form>
+            {currentUser && currentUser.peran === "anggota" && (
+              <div className="mt-3 rounded-xl bg-[#C8ECFA] p-2.5 text-[11px] font-medium text-[#0B1938]">
+                Anda sedang login sebagai Anggota Biasa ({currentUser.nama} - NRP{" "}
+                {currentUser.nrp || "-"}). Hubungi Ketua atau Sekretaris BPH jika
+                Anda bertugas sebagai pengurus periode ini.
+              </div>
+            )}
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setLoginError("");
+                const res = await loginWithCredentials(loginEmail, loginPassword);
+                if (!res.ok) {
+                  setLoginError(res.error || "Login gagal.");
+                }
+              }}
+              className="mt-4 space-y-3"
+            >
+              <div>
+                <label
+                  htmlFor="page-login-email"
+                  className="block text-xs font-bold text-[#0B1938]"
+                >
+                  Email Kampus / Email Pengurus / NRP
+                </label>
+                <input
+                  id="page-login-email"
+                  autoComplete="username"
+                  type="text"
+                  required
+                  value={loginEmail}
+                  onChange={(e) => setLoginEmail(e.target.value)}
+                  placeholder="mozakiibrahim@it.student.pens.ac.id atau NRP"
+                  className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-2 text-xs text-[#0B1938] ink-border"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="page-login-password"
+                  className="block text-xs font-bold text-[#0B1938]"
+                >
+                  Password
+                </label>
+                <input
+                  id="page-login-password"
+                  autoComplete="current-password"
+                  type="password"
+                  required
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-2 text-xs text-[#0B1938] ink-border"
+                />
+              </div>
+
+              {loginError && (
+                <p
+                  role="alert"
+                  className="rounded-xl bg-[#FEE2E2] p-2.5 text-xs font-bold text-[#0B1938]"
+                >
+                  {loginError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                className="pixel-action w-full"
+              >
+                Masuk
+              </button>
+            </form>
+          </div>
+        </section>
       </div>
     );
   }
@@ -244,6 +327,9 @@ export function AdminPanelPage() {
     }
     return false;
   });
+
+  const visibleProkers = filterProkerList(manageableProkers, divisions, prokerFilters);
+  const visibleApprovals = filterProkerList(pendingApprovals, divisions, approvalFilters);
 
   function startEditProker(p: Proker) {
     setEditingProkerId(p.id);
@@ -304,38 +390,24 @@ export function AdminPanelPage() {
   }
 
   return (
-    <div className="space-y-5">
-      {/* Header Status Hak Akses Kepengurusan */}
-      <section className="ink-card flex flex-col justify-between gap-3 bg-[#0B1938] p-5 text-white sm:flex-row sm:items-center">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full bg-[#FAD956] px-3 py-0.5 text-xs font-bold text-[#0B1938]">
-              Divisi {currentDivision?.nama || "BPH"}
-            </span>
-            <span className="rounded-full bg-[#152852] px-3 py-0.5 text-xs font-bold text-[#B8CBE8]">
-              {getRoleLabel(role)}
-            </span>
-          </div>
-          <h1 className="mt-2 font-display text-xl font-bold">
+    <div className="pixel-page pixel-admin space-y-6">
+      <section className="pixel-panel pixel-arrive" aria-labelledby="workspace-title">
+        <PixelBar icon={ShieldCheck}>
+          <span>Divisi {currentDivision?.nama || "BPH"}</span>
+          <span>{getRoleLabel(role)}</span>
+        </PixelBar>
+        <div className="pixel-content pixel-workspace-heading">
+          <h1 id="workspace-title" className="pixel-heading">
             Workspace Kepengurusan {currentDivision?.nama || "BPH"}
           </h1>
-        </div>
-        <div className="rounded-xl bg-[#152852] px-3.5 py-2 text-xs text-[#B8CBE8]">
-          {bebasIzinProker ? (
-            <span>
-              Hak Akses:{" "}
-              <strong className="text-[#FAD956]">
-                CRUD Tanpa Perizinan Siapapun
-              </strong>
-            </span>
-          ) : (
-            <span>
-              Hak Akses:{" "}
-              <strong className="text-[#FAD956]">
-                CRUD Atas Izin Ketua Divisi {currentDivision?.nama}
-              </strong>
-            </span>
-          )}
+          <div className="pixel-permission" data-approval-required={!bebasIzinProker}>
+            <span>Izin program kerja</span>
+            <strong>
+              {bebasIzinProker
+                ? "Bisa mengelola proker langsung"
+                : `Perlu persetujuan Ketua Divisi${currentDivision ? ` ${currentDivision.nama}` : ""}`}
+            </strong>
+          </div>
         </div>
       </section>
 
@@ -509,17 +581,26 @@ export function AdminPanelPage() {
 
           <div className="ink-card space-y-3 bg-white p-5 lg:col-span-7">
             <h2 className="font-display text-base font-bold text-[#0B1938]">
-              Daftar Proker ({manageableProkers.length})
+              Daftar Proker
             </h2>
+            <ProkerListFilters
+              listName="program kerja"
+              placeholder="Judul, PIC, atau divisi"
+              filters={prokerFilters}
+              onChange={setProkerFilters}
+              total={manageableProkers.length}
+              found={visibleProkers.length}
+            />
 
-            {manageableProkers.length === 0 ? (
+            {visibleProkers.length === 0 ? (
               <p className="rounded-xl bg-[#F5F8FC] p-6 text-center text-xs text-[#3B4E73] ink-border">
-                Belum ada program kerja. Silakan tambahkan melalui formulir di
-                samping.
+                {manageableProkers.length === 0
+                  ? "Belum ada program kerja. Silakan tambahkan melalui formulir."
+                  : "Tidak ada program kerja yang cocok dengan pencarian atau filter."}
               </p>
             ) : (
               <div className="space-y-2.5">
-                {manageableProkers.map((p) => {
+                {visibleProkers.map((p) => {
                   const div = divisions.find((d) => d.id === p.id_divisi);
                   return (
                     <div
@@ -592,17 +673,26 @@ export function AdminPanelPage() {
       {activeTab === "izin" && (
         <div className="ink-card space-y-3 bg-white p-5">
           <h2 className="font-display text-base font-bold text-[#0B1938]">
-            Antrean Perizinan CRUD Proker Pengurus Divisi (
-            {pendingApprovals.length})
+            Antrean Perizinan CRUD Proker Pengurus Divisi
           </h2>
+          <ProkerListFilters
+            listName="pengajuan izin"
+            placeholder="Judul, pengusul, PIC, atau divisi"
+            filters={approvalFilters}
+            onChange={setApprovalFilters}
+            total={pendingApprovals.length}
+            found={visibleApprovals.length}
+          />
 
-          {pendingApprovals.length === 0 ? (
+          {visibleApprovals.length === 0 ? (
             <p className="rounded-xl bg-[#F5F8FC] p-6 text-center text-xs text-[#3B4E73] ink-border">
-              Tidak ada pengajuan CRUD proker yang menunggu perizinan.
+              {pendingApprovals.length === 0
+                ? "Tidak ada pengajuan CRUD proker yang menunggu perizinan."
+                : "Tidak ada pengajuan yang cocok dengan pencarian atau filter."}
             </p>
           ) : (
             <div className="space-y-2.5">
-              {pendingApprovals.map((p) => {
+              {visibleApprovals.map((p) => {
                 const div = divisions.find((d) => d.id === p.id_divisi);
                 return (
                   <div
@@ -954,9 +1044,10 @@ export function AdminPanelPage() {
       {activeTab === "pengurus" && (
         <>
           {!canManageMembership ? (
-            <div className="ink-card bg-[#FEE2E2] p-6 text-center">
-              <h2 className="font-display text-lg font-bold text-[#0B1938]">
-                Akses Terbatas: Khusus Ketua HIMAKALA &amp; Sekretaris
+            <div className="pixel-panel pixel-content pixel-arrive pixel-access-denied">
+              <h2 className="pixel-panel-title flex items-start gap-2">
+                <LockKeyhole className="shrink-0" size={22} aria-hidden="true" />
+                Akses khusus Ketua HIMAKALA dan Sekretaris
               </h2>
               <p className="mt-1 text-xs text-[#0B1938]">
                 Sesuai aturan organisasi, hanya Ketua HIMAKALA dan Sekretaris
@@ -1420,9 +1511,10 @@ export function AdminPanelPage() {
       {activeTab === "pengguna" && (
         <>
           {!canManageMembership ? (
-            <div className="ink-card bg-[#FEE2E2] p-6 text-center">
-              <h2 className="font-display text-lg font-bold text-[#0B1938]">
-                Akses Terbatas: Khusus Ketua HIMAKALA &amp; Sekretaris
+            <div className="pixel-panel pixel-content pixel-arrive pixel-access-denied">
+              <h2 className="pixel-panel-title flex items-start gap-2">
+                <LockKeyhole className="shrink-0" size={22} aria-hidden="true" />
+                Akses khusus Ketua HIMAKALA dan Sekretaris
               </h2>
               <p className="mt-1 text-xs text-[#0B1938]">
                 Hanya Ketua HIMAKALA dan Sekretaris yang berwenang menambahkan
@@ -1434,8 +1526,10 @@ export function AdminPanelPage() {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
+                  if (isRegisteringMember) return;
                   setUsrError("");
-                  const res = await registerMemberAccount({
+                  setFeedbackBanner("");
+                  const result = await saveMember({
                     nama: usrNama,
                     nrp: usrNrp,
                     no_wa: usrWa,
@@ -1443,9 +1537,10 @@ export function AdminPanelPage() {
                     password: usrPassword,
                     confirmPassword: usrConfirmPassword,
                     autoLogin: false,
-                  });
-                  if (!res.ok) {
-                    setUsrError(res.error || "Gagal menambahkan anggota.");
+                  }, registerMemberAccount);
+                  if (!result) return;
+                  if (!result.ok) {
+                    setUsrError(result.error);
                     return;
                   }
                   setUsrNama("");
@@ -1455,146 +1550,151 @@ export function AdminPanelPage() {
                   setUsrPassword("");
                   setUsrConfirmPassword("");
                   setFeedbackBanner(
-                    "Anggota Aktif HIMAKALA berhasil ditambahkan dan dapat diangkat menjadi pengurus."
+                    isCloudConnected
+                      ? "Anggota Aktif HIMAKALA berhasil ditambahkan."
+                      : "Anggota tersimpan di browser ini (mode lokal)."
                   );
                 }}
-                className="ink-card space-y-3 bg-white p-5 lg:col-span-5"
+                aria-busy={isRegisteringMember}
+                className="ink-card bg-white p-5 lg:col-span-5"
               >
-                <h2 className="font-display text-base font-bold text-[#0B1938]">
-                  Tambah Anggota Aktif HIMAKALA
-                </h2>
-                <p className="text-xs text-[#3B4E73]">
-                  Khusus Ketua &amp; Sekretaris: Daftarkan mahasiswa sebagai{" "}
-                  <strong className="text-[#0B1938]">
-                    Anggota Aktif HIMAKALA
-                  </strong>{" "}
-                  sebelum diangkat menjadi Pengurus.
-                </p>
-
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div>
-                    <label
-                      htmlFor="usr-nrp"
-                      className="block text-xs font-bold text-[#0B1938]"
-                    >
-                      NRP Mahasiswa
-                    </label>
-                    <input
-                      id="usr-nrp"
-                      type="text"
-                      required
-                      value={usrNrp}
-                      onChange={(e) => setUsrNrp(e.target.value)}
-                      placeholder="3125500001"
-                      className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-1.5 text-xs text-[#0B1938] ink-border"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="usr-wa"
-                      className="block text-xs font-bold text-[#0B1938]"
-                    >
-                      No. WhatsApp
-                    </label>
-                    <input
-                      id="usr-wa"
-                      type="tel"
-                      required
-                      value={usrWa}
-                      onChange={(e) => setUsrWa(e.target.value)}
-                      placeholder="081234567890"
-                      className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-1.5 text-xs text-[#0B1938] ink-border"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="usr-email"
-                    className="block text-xs font-bold text-[#0B1938]"
-                  >
-                    Email Kampus PENS
-                  </label>
-                  <input
-                    id="usr-email"
-                    type="email"
-                    required
-                    value={usrEmail}
-                    onChange={(e) => setUsrEmail(e.target.value)}
-                    placeholder="mozakiibrahim@it.student.pens.ac.id"
-                    className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-1.5 text-xs text-[#0B1938] ink-border"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="usr-nama"
-                    className="block text-xs font-bold text-[#0B1938]"
-                  >
-                    Nama Lengkap
-                  </label>
-                  <input
-                    id="usr-nama"
-                    type="text"
-                    value={usrNama}
-                    onChange={(e) => setUsrNama(e.target.value)}
-                    placeholder="Mozaki Ibrahim"
-                    className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-1.5 text-xs text-[#0B1938] ink-border"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div>
-                    <label
-                      htmlFor="usr-pass"
-                      className="block text-xs font-bold text-[#0B1938]"
-                    >
-                      Password
-                    </label>
-                    <input
-                      id="usr-pass"
-                      type="password"
-                      required
-                      value={usrPassword}
-                      onChange={(e) => setUsrPassword(e.target.value)}
-                      placeholder="Min. 6 karakter"
-                      className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-1.5 text-xs text-[#0B1938] ink-border"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="usr-pass2"
-                      className="block text-xs font-bold text-[#0B1938]"
-                    >
-                      Ulangi Password
-                    </label>
-                    <input
-                      id="usr-pass2"
-                      type="password"
-                      required
-                      value={usrConfirmPassword}
-                      onChange={(e) => setUsrConfirmPassword(e.target.value)}
-                      placeholder="Ketik ulang password"
-                      className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-1.5 text-xs text-[#0B1938] ink-border"
-                    />
-                  </div>
-                </div>
-
-                {usrError && (
-                  <p
-                    role="alert"
-                    className="rounded-xl bg-[#FEE2E2] p-2.5 text-xs font-bold text-[#0B1938]"
-                  >
-                    {usrError}
+                <fieldset disabled={isRegisteringMember} className="min-w-0 space-y-3">
+                  <h2 className="font-display text-base font-bold text-[#0B1938]">
+                    Tambah Anggota Aktif HIMAKALA
+                  </h2>
+                  <p className="text-xs text-[#3B4E73]">
+                    Khusus Ketua &amp; Sekretaris: Daftarkan mahasiswa sebagai{" "}
+                    <strong className="text-[#0B1938]">
+                      Anggota Aktif HIMAKALA
+                    </strong>{" "}
+                    sebelum diangkat menjadi Pengurus.
                   </p>
-                )}
 
-                <button
-                  type="submit"
-                  className="w-full min-h-[40px] rounded-xl bg-[#026E9C] px-4 py-2 text-xs font-bold text-white ink-border hover:bg-[#01587E]"
-                >
-                  Simpan Anggota Aktif
-                </button>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="usr-nrp"
+                        className="block text-xs font-bold text-[#0B1938]"
+                      >
+                        NRP Mahasiswa
+                      </label>
+                      <input
+                        id="usr-nrp"
+                        type="text"
+                        required
+                        value={usrNrp}
+                        onChange={(e) => setUsrNrp(e.target.value)}
+                        placeholder="3125500001"
+                        className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-1.5 text-xs text-[#0B1938] ink-border"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="usr-wa"
+                        className="block text-xs font-bold text-[#0B1938]"
+                      >
+                        No. WhatsApp
+                      </label>
+                      <input
+                        id="usr-wa"
+                        type="tel"
+                        required
+                        value={usrWa}
+                        onChange={(e) => setUsrWa(e.target.value)}
+                        placeholder="081234567890"
+                        className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-1.5 text-xs text-[#0B1938] ink-border"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="usr-email"
+                      className="block text-xs font-bold text-[#0B1938]"
+                    >
+                      Email Kampus PENS
+                    </label>
+                    <input
+                      id="usr-email"
+                      type="email"
+                      required
+                      value={usrEmail}
+                      onChange={(e) => setUsrEmail(e.target.value)}
+                      placeholder="mozakiibrahim@it.student.pens.ac.id"
+                      className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-1.5 text-xs text-[#0B1938] ink-border"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="usr-nama"
+                      className="block text-xs font-bold text-[#0B1938]"
+                    >
+                      Nama Lengkap
+                    </label>
+                    <input
+                      id="usr-nama"
+                      type="text"
+                      value={usrNama}
+                      onChange={(e) => setUsrNama(e.target.value)}
+                      placeholder="Mozaki Ibrahim"
+                      className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-1.5 text-xs text-[#0B1938] ink-border"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="usr-pass"
+                        className="block text-xs font-bold text-[#0B1938]"
+                      >
+                        Password
+                      </label>
+                      <input
+                        id="usr-pass"
+                        type="password"
+                        required
+                        value={usrPassword}
+                        onChange={(e) => setUsrPassword(e.target.value)}
+                        placeholder="Min. 6 karakter"
+                        className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-1.5 text-xs text-[#0B1938] ink-border"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="usr-pass2"
+                        className="block text-xs font-bold text-[#0B1938]"
+                      >
+                        Ulangi Password
+                      </label>
+                      <input
+                        id="usr-pass2"
+                        type="password"
+                        required
+                        value={usrConfirmPassword}
+                        onChange={(e) => setUsrConfirmPassword(e.target.value)}
+                        placeholder="Ketik ulang password"
+                        className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-1.5 text-xs text-[#0B1938] ink-border"
+                      />
+                    </div>
+                  </div>
+
+                  {usrError && (
+                    <p
+                      role="alert"
+                      className="rounded-xl bg-[#FEE2E2] p-2.5 text-xs font-bold text-[#0B1938]"
+                    >
+                      {usrError}
+                    </p>
+                  )}
+
+                  <button
+                    type="submit"
+                    className="w-full min-h-[40px] rounded-xl bg-[#026E9C] px-4 py-2 text-xs font-bold text-white ink-border hover:bg-[#01587E]"
+                  >
+                    {isRegisteringMember ? "Menyimpan anggota…" : "Simpan Anggota Aktif"}
+                  </button>
+                </fieldset>
               </form>
 
               <div className="ink-card space-y-2.5 bg-white p-5 lg:col-span-7">

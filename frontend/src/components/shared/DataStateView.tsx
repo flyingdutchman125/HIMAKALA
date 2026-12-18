@@ -26,6 +26,8 @@ interface DataStateViewProps {
   loadingLabel?: string;
   errorLabel?: string;
   onResetState?: () => void;
+  onRetry?: () => void;
+  emptyContent?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -43,6 +45,8 @@ export function DataStateView({
   loadingLabel = "Sedang memuat data periode berjalan dari server HIMAKALA...",
   errorLabel = "Gagal mengambil data dari server database. Periksa koneksi jaringan atau muat ulang data.",
   onResetState,
+  onRetry,
+  emptyContent,
   children,
 }: DataStateViewProps) {
   if (state === "loading") {
@@ -90,14 +94,14 @@ export function DataStateView({
         <p className="mx-auto mt-1 max-w-lg text-sm text-[#0B1938]">
           {errorLabel}
         </p>
-        {onResetState && (
+        {(onRetry || onResetState) && (
           <button
             type="button"
-            onClick={onResetState}
+            onClick={onRetry || onResetState}
             className="mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#0B1938] px-5 py-2.5 text-sm font-semibold text-white ink-border hover:bg-[#152852]"
           >
             <RefreshCw className="h-4 w-4" aria-hidden="true" />
-            Muat Ulang Data
+            Coba lagi
           </button>
         )}
       </div>
@@ -105,6 +109,7 @@ export function DataStateView({
   }
 
   if (state === "empty" || isEmpty) {
+    if (emptyContent !== undefined) return <>{emptyContent}</>;
     return (
       <div className="ink-card bg-white p-8 text-center my-4">
         <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-[#C8ECFA] ink-border">
