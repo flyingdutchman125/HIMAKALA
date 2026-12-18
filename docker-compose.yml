@@ -1,0 +1,15 @@
+services:
+  himakala:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: himakala-all-in-one:latest
+    container_name: himakala-app
+    ports:
+      - "8080:80"
+    volumes:
+      - himakala_pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+
+volumes:
+  himakala_pgdata:
