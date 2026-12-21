@@ -3,13 +3,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: himakala-all-in-one:latest
-    container_name: himakala-app
+      args:
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:?Set VITE_SUPABASE_URL}
+        VITE_SUPABASE_ANON_KEY: ${VITE_SUPABASE_ANON_KEY:?Set VITE_SUPABASE_ANON_KEY}
+    image: himakala-frontend:local
     ports:
-      - "8080:80"
-    volumes:
-      - himakala_pgdata:/var/lib/postgresql/data
-    restart: unless-stopped
-
-volumes:
-  himakala_pgdata:
+      - "127.0.0.1:8080:80"

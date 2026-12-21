@@ -117,7 +117,6 @@ export function AdminPanelPage() {
     currentDivision,
     loginWithCredentials,
     registerMemberAccount,
-    isCloudConnected,
     appointMemberAsPengurus,
     toggleMemberActiveStatus,
     deleteUserAccount,
@@ -139,7 +138,7 @@ export function AdminPanelPage() {
   } = useHimakalaStore();
 
   const [searchParams] = useSearchParams();
-  const activeTab = (searchParams.get("tab") as AdminTab) || "proker";
+  const requestedTab = searchParams.get("tab") as AdminTab | null;
 
   // State Login Biasa (Email & Password)
   const [loginEmail, setLoginEmail] = useState("");
@@ -307,6 +306,13 @@ export function AdminPanelPage() {
   const isBphFullProker =
     role === "ketua_himakala" || role === "sekretaris" || role === "bendahara";
   const isKetuaHima = role === "ketua_himakala";
+  const allowedTabs: AdminTab[] = ["proker"];
+  if (isKetuaHima || role === "ketua_divisi") allowedTabs.push("izin");
+  if (isKetuaHima || role === "bendahara") allowedTabs.push("keuangan");
+  if (isKetuaHima || role === "sekretaris") allowedTabs.push("dokumen", "pengurus", "pengguna");
+  if (isKetuaHima || currentUser.divisi_slug === "medinfo") allowedTabs.push("berita");
+  if (isKetuaHima || currentUser.divisi_slug === "dalam-negeri") allowedTabs.push("aspirasi");
+  const activeTab = requestedTab && allowedTabs.includes(requestedTab) ? requestedTab : "proker";
   const bebasIzinProker = canCrudProkerWithoutPermission(role);
   const lockedDivisiId = isBphFullProker
     ? resolvedProkerDivisi
@@ -350,25 +356,29 @@ export function AdminPanelPage() {
     setProkerProgres(0);
   }
 
-  function handleSaveProker(e: React.FormEvent) {
+  async function handleSaveProker(e: React.FormEvent) {
     e.preventDefault();
     if (!prokerJudul.trim()) return;
 
     if (editingProkerId) {
-      updateProker(editingProkerId, {
+      const saved = await updateProker(editingProkerId, {
         judul: prokerJudul,
         deskripsi: prokerDeskripsi,
         pic: prokerPic || currentUser?.nama || "Pengurus",
         status: prokerStatus,
         progres: prokerProgres,
       });
+      if (!saved) {
+        setFeedbackBanner("Proker belum tersimpan atau perubahan tidak diizinkan.");
+        return;
+      }
       setFeedbackBanner(
         bebasIzinProker
           ? "Proker langsung diperbarui (Tanpa Izin)."
           : "Perubahan proker diajukan dan menunggu izin Ketua Divisi."
       );
     } else {
-      createProker({
+      const saved = await createProker({
         judul: prokerJudul,
         deskripsi: prokerDeskripsi,
         tujuan: prokerDeskripsi,
@@ -380,6 +390,10 @@ export function AdminPanelPage() {
         status: prokerStatus,
         progres: prokerProgres,
       });
+      if (!saved) {
+        setFeedbackBanner("Proker belum tersimpan atau perubahan tidak diizinkan.");
+        return;
+      }
       setFeedbackBanner(
         bebasIzinProker
           ? "Proker baru langsung tayang (Tanpa Izin)."
@@ -642,8 +656,11 @@ export function AdminPanelPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              deleteProker(p.id);
+                            onClick={async () => {
+                              if (!(await deleteProker(p.id))) {
+                                setFeedbackBanner("Penghapusan proker gagal atau tidak diizinkan.");
+                                return;
+                              }
                               setFeedbackBanner(
                                 bebasIzinProker
                                   ? "Proker dihapus."
@@ -714,8 +731,11 @@ export function AdminPanelPage() {
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => {
-                          approveProkerPermission(p.id);
+                        onClick={async () => {
+                          if (!(await approveProkerPermission(p.id))) {
+                            setFeedbackBanner("Persetujuan gagal atau tidak diizinkan.");
+                            return;
+                          }
                           setFeedbackBanner(
                             `Pengajuan proker "${p.judul}" telah disetujui.`
                           );
@@ -727,8 +747,11 @@ export function AdminPanelPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          rejectProkerPermission(p.id);
+                        onClick={async () => {
+                          if (!(await rejectProkerPermission(p.id))) {
+                            setFeedbackBanner("Penolakan gagal atau tidak diizinkan.");
+                            return;
+                          }
                           setFeedbackBanner(
                             `Pengajuan proker "${p.judul}" ditolak.`
                           );
@@ -751,15 +774,19 @@ export function AdminPanelPage() {
       {activeTab === "keuangan" && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
               if (!budgetProkerId) return;
-              upsertBudgetByTreasurer({
+              const saved = await upsertBudgetByTreasurer({
                 id_proker: budgetProkerId,
                 rencana: budgetRencana,
                 realisasi: budgetRealisasi,
                 keterangan: budgetKeterangan,
               });
+              if (!saved) {
+                setFeedbackBanner("Anggaran belum tersimpan atau perubahan tidak diizinkan.");
+                return;
+              }
               setBudgetKeterangan("");
               setFeedbackBanner("Data anggaran berhasil disimpan.");
             }}
@@ -893,16 +920,20 @@ export function AdminPanelPage() {
       {activeTab === "dokumen" && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
               if (!docJudul.trim()) return;
-              uploadDocument({
+              const saved = await uploadDocument({
                 judul: docJudul,
                 kategori: docKategori,
                 nomor_dokumen: docNomor || "001/HIMAKALA/2026",
                 ringkasan: docJudul,
                 visibilitas: docVisibilitas,
               });
+              if (!saved) {
+                setFeedbackBanner("Dokumen belum tersimpan atau perubahan tidak diizinkan.");
+                return;
+              }
               setDocJudul("");
               setDocNomor("");
               setFeedbackBanner("Dokumen ditambahkan.");
@@ -1020,7 +1051,10 @@ export function AdminPanelPage() {
                   <div className="flex gap-1.5">
                     <button
                       type="button"
-                      onClick={() => toggleDocumentVisibility(d.id)}
+                      onClick={async () => {
+                        const saved = await toggleDocumentVisibility(d.id);
+                        setFeedbackBanner(saved ? "Visibilitas dokumen diperbarui." : "Visibilitas dokumen belum berubah.");
+                      }}
                       className="rounded-xl bg-white px-2.5 py-1 text-xs font-bold text-[#0B1938] ink-border"
                     >
                       Ubah Visibilitas
@@ -1303,7 +1337,10 @@ export function AdminPanelPage() {
                         </div>
                         <button
                           type="button"
-                          onClick={() => deleteMember(m.id)}
+                          onClick={async () => {
+                            const removed = await deleteMember(m.id);
+                            setFeedbackBanner(removed ? "Pengurus diberhentikan." : "Pengurus tidak dapat diberhentikan.");
+                          }}
                           className="rounded-xl bg-[#FEE2E2] px-2.5 py-1 text-xs font-bold text-[#0B1938] ink-border"
                         >
                           Berhentikan
@@ -1322,15 +1359,19 @@ export function AdminPanelPage() {
       {activeTab === "berita" && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
               if (!newsJudul.trim()) return;
-              createNewsArticle({
+              const saved = await createNewsArticle({
                 judul: newsJudul,
                 ringkasan: newsIsi.slice(0, 100),
                 isi: newsIsi,
                 kategori: newsKategori,
               });
+              if (!saved) {
+                setFeedbackBanner("Berita belum tersimpan atau perubahan tidak diizinkan.");
+                return;
+              }
               setNewsJudul("");
               setNewsIsi("");
               setFeedbackBanner("Berita diterbitkan.");
@@ -1487,13 +1528,13 @@ export function AdminPanelPage() {
                     <button
                       key={st}
                       type="button"
-                      onClick={() => {
-                        respondToAspiration(
+                      onClick={async () => {
+                        const saved = await respondToAspiration(
                           asp.id,
                           st,
                           aspResponseMap[asp.id] ?? asp.tanggapan ?? "Ditindaklanjuti."
                         );
-                        setFeedbackBanner("Tanggapan aspirasi disimpan.");
+                        setFeedbackBanner(saved ? "Tanggapan aspirasi disimpan." : "Tanggapan belum tersimpan atau perubahan tidak diizinkan.");
                       }}
                       className="min-h-[38px] rounded-xl bg-[#0B1938] px-3 py-1.5 text-xs font-bold text-white"
                     >
@@ -1549,11 +1590,7 @@ export function AdminPanelPage() {
                   setUsrEmail("");
                   setUsrPassword("");
                   setUsrConfirmPassword("");
-                  setFeedbackBanner(
-                    isCloudConnected
-                      ? "Anggota Aktif HIMAKALA berhasil ditambahkan."
-                      : "Anggota tersimpan di browser ini (mode lokal)."
-                  );
+                  setFeedbackBanner("Anggota Aktif HIMAKALA berhasil ditambahkan.");
                 }}
                 aria-busy={isRegisteringMember}
                 className="ink-card bg-white p-5 lg:col-span-5"
@@ -1749,7 +1786,10 @@ export function AdminPanelPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => deleteUserAccount(u.id)}
+                        onClick={async () => {
+                          const result = await deleteUserAccount(u.id);
+                          setFeedbackBanner(result.ok ? "Akun anggota dihapus." : result.error || "Akun tidak dapat dihapus.");
+                        }}
                         className="rounded-xl bg-[#FEE2E2] px-2.5 py-1 text-xs font-bold text-[#0B1938] ink-border"
                       >
                         Hapus

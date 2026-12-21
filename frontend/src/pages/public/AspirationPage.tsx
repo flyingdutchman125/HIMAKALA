@@ -11,7 +11,7 @@ import type { Aspirasi } from "@/types/entities";
 const shortMessageError = "Isi aspirasi minimal 15 karakter.";
 
 export function AspirationPage() {
-  const { aspirations, submitAspiration, isCloudConnected, dataView } = useHimakalaStore();
+  const { submitAspiration, trackAspiration } = useHimakalaStore();
   const { saving, save } = useConfirmedSubmission();
 
   const [kategori, setKategori] = useState("Akademik & Organisasi");
@@ -19,13 +19,15 @@ export function AspirationPage() {
   const [anonim, setAnonim] = useState(true);
   const [namaPengirim, setNamaPengirim] = useState("");
   const [formError, setFormError] = useState("");
-  const [createdTicket, setCreatedTicket] = useState<Aspirasi | null>(null);
+  type TrackedTicket = Pick<Aspirasi, "nomor_pelacakan" | "status" | "tanggal_kirim" | "tanggapan">;
+  const [createdTicket, setCreatedTicket] = useState<TrackedTicket | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
-  const ticketView = dataView("aspirasi");
   const [trackingInput, setTrackingInput] = useState("");
-  const [trackedResult, setTrackedResult] = useState<Aspirasi | null>(null);
+  const [trackedResult, setTrackedResult] = useState<TrackedTicket | null>(null);
   const [searchedTicket, setSearchedTicket] = useState(false);
+  const [tracking, setTracking] = useState(false);
+  const [trackingError, setTrackingError] = useState("");
 
   async function handleSubmitAspiration(e: React.FormEvent) {
     e.preventDefault();
@@ -57,15 +59,26 @@ export function AspirationPage() {
     setIsi("");
   }
 
+  async function searchTicket(code: string) {
+    if (tracking) return;
+    setTrackedResult(null);
+    setTrackingError("");
+    setSearchedTicket(true);
+    setTracking(true);
+    try {
+      const result = await trackAspiration(code);
+      if (result.ok) setTrackedResult(result.data);
+      else setTrackingError(result.error);
+    } catch {
+      setTrackingError("Gagal memeriksa tiket. Coba lagi.");
+    } finally {
+      setTracking(false);
+    }
+  }
+
   function handleSearchTicket(e: React.FormEvent) {
     e.preventDefault();
-    if (ticketView.state !== "normal") return;
-    const found = aspirations.find(
-      (a) =>
-        a.nomor_pelacakan.toUpperCase() === trackingInput.trim().toUpperCase()
-    );
-    setTrackedResult(found || null);
-    setSearchedTicket(true);
+    void searchTicket(trackingInput.trim());
   }
 
   return (
@@ -182,8 +195,8 @@ export function AspirationPage() {
                 className="pixel-ticket pixel-arrive mt-4 flex flex-wrap items-center justify-between gap-2"
               >
                 <div>
-                  <p className="text-sm">{isCloudConnected ? "Aspirasi tersimpan." : "Aspirasi tersimpan di browser ini (mode lokal)."}</p>
-                  <p className="font-display text-sm font-bold text-[#0B1938]">
+                  <p className="text-sm">Aspirasi tersimpan.</p>
+                  <p className="break-all font-display text-sm font-bold text-[#0B1938]">
                     Kode Tiket: {createdTicket.nomor_pelacakan}
                   </p>
                 </div>
@@ -219,13 +232,17 @@ export function AspirationPage() {
                 type="text"
                 value={trackingInput}
                 onChange={(e) => setTrackingInput(e.target.value)}
-                placeholder="ASP-2026-4K9M"
+                placeholder="Masukkan kode tiket"
+                maxLength={42}
+                disabled={tracking}
+                autoComplete="off"
+                spellCheck={false}
                 required
                 className="portal-search pixel-search min-w-0 flex-1 basis-40"
               />
               <button
                 type="submit"
-                disabled={ticketView.state !== "normal"}
+                disabled={tracking}
                 className="pixel-action"
               >
                 <Search className="h-3.5 w-3.5" aria-hidden="true" />
@@ -233,33 +250,22 @@ export function AspirationPage() {
               </button>
             </form>
 
-            <DataStateView {...ticketView} emptyTitle="Belum ada tiket" emptyDescription="Masukkan kode yang kamu terima setelah mengirim aspirasi.">
-              <div className="mt-2.5 flex flex-wrap gap-1.5">
-                {aspirations.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setTrackingInput(item.nomor_pelacakan);
-                      setTrackedResult(item);
-                    }}
-                    aria-pressed={trackedResult?.id === item.id}
-                    className="pixel-chip"
-                  >
-                    {item.nomor_pelacakan}
-                  </button>
-                ))}
-              </div>
-
+            <DataStateView
+              state={tracking ? "loading" : trackingError ? "error" : "normal"}
+              emptyTitle="Belum ada tiket"
+              emptyDescription="Masukkan kode yang kamu terima setelah mengirim aspirasi."
+              loadingLabel="Memeriksa kode tiket…"
+              errorLabel={trackingError}
+              onRetry={() => void searchTicket(trackingInput.trim())}
+            >
               {trackedResult ? (
-                <div key={trackedResult.id} role="status" aria-atomic="true" className="pixel-ticket pixel-arrive mt-4">
+                <div key={trackedResult.nomor_pelacakan} role="status" aria-atomic="true" className="pixel-ticket pixel-arrive mt-4">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-display text-sm font-bold">
+                    <span className="min-w-0 break-all font-display text-sm font-bold">
                       {trackedResult.nomor_pelacakan}
                     </span>
                     <AspirationStatusBadge status={trackedResult.status} />
                   </div>
-                  <p className="mt-2 text-xs text-[#0B1938]">{trackedResult.isi}</p>
                   <div className="mt-3 rounded-xl bg-[#CCF2EA] p-2.5 text-xs font-medium ink-border">
                     <strong>Balasan:</strong>{" "}
                     {trackedResult.tanggapan ||

@@ -53,7 +53,6 @@ export function AppShell({
     currentDivision,
     loginWithCredentials,
     registerMemberAccount,
-    isCloudConnected,
     logout,
   } = useHimakalaStore();
   const navigate = useNavigate();
@@ -288,9 +287,7 @@ export function AppShell({
     setRegEmail("");
     setRegPass1("");
     setRegPass2("");
-    setRegistrationNotice(isCloudConnected
-      ? "Registrasi berhasil. Akun anggota sudah tersimpan."
-      : "Akun anggota tersimpan di browser ini (mode lokal).");
+    setRegistrationNotice("Registrasi berhasil. Periksa email kampus untuk mengonfirmasi akun jika diminta.");
     navigate("/");
   }
 

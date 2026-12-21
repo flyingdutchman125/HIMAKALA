@@ -1,0 +1,6 @@
+project_id = "HIMAKALA"
+
+[functions.member-auth]
+# NRP login is public. The create-member operation validates its bearer
+# token and checks the caller's active role before using Auth Admin.
+verify_jwt = false

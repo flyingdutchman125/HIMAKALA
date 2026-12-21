@@ -22,9 +22,9 @@ export function ProkerPage() {
   const {
     activePeriod,
     divisions,
-    prokers,
+    publishedProkers,
     budgets,
-    registrations,
+    registrationCounts,
     registerForProker,
     isCloudConnected,
     dataView,
@@ -47,11 +47,11 @@ export function ProkerPage() {
   const currentSlug = useRef(slug);
   currentSlug.current = slug;
 
-  const approvedProkers = prokers.filter(
+  const approvedProkers = publishedProkers.filter(
     (p) => p.id_periode === activePeriod.id && p.status_izin === "disetujui"
   );
 
-  const programView = dataView("periode", "proker", "divisi");
+  const programView = dataView("periode", "published_proker", "divisi");
   if (slug) {
     if (programView.state === "loading" || programView.state === "error") {
       return (
@@ -87,9 +87,7 @@ export function ProkerPage() {
       (b) =>
         b.id_proker === detail.id && b.status_persetujuan === "disetujui"
     );
-    const prokerRegistrations = registrations.filter(
-      (r) => r.id_proker === detail.id
-    );
+    const prokerRegistrations = registrationCounts[detail.id] ?? 0;
 
     async function handleRegistrationSubmit(e: React.FormEvent) {
       e.preventDefault();
@@ -178,7 +176,7 @@ export function ProkerPage() {
           </div>
 
           <aside className="pixel-panel pixel-arrive lg:col-span-4" data-tone="amber">
-            <PixelBar icon={Ticket}>Daftar kegiatan ({prokerRegistrations.length})</PixelBar>
+            <PixelBar icon={Ticket}>Daftar kegiatan ({prokerRegistrations})</PixelBar>
 
             <form onSubmit={handleRegistrationSubmit} aria-busy={isRegistering} aria-describedby={regError ? "event-registration-error" : undefined} className="pixel-form">
               <fieldset disabled={isRegistering} className="min-w-0 space-y-3">

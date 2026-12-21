@@ -173,7 +173,6 @@ export interface Pengguna {
   prodi?: ProdiLamongan;
   nama: string;
   email: string;
-  password?: string;
   peran: PeranPengguna;
   id_divisi?: string | null;
   divisi_slug?: DivisiSlug;

@@ -6,8 +6,6 @@
 
 export interface PublicAspirationStatus {
   nomor_pelacakan: string;
-  kategori: string;
-  isi: string;
   status: "diterima" | "diproses" | "selesai";
   tanggapan: string | null;
   tanggal_kirim: string;
@@ -23,8 +21,6 @@ export function formatPublicTrackingResponse(record: {
 }): PublicAspirationStatus {
   return {
     nomor_pelacakan: record.nomor_pelacakan.toUpperCase(),
-    kategori: record.kategori,
-    isi: record.isi,
     status: record.status,
     tanggapan: record.tanggapan ?? null,
     tanggal_kirim: record.tanggal_kirim,

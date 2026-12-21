@@ -10,27 +10,24 @@ import {
   INITIAL_NEWS,
   INITIAL_PERIODS,
   INITIAL_PROKER,
-  INITIAL_REGISTRATIONS,
-  INITIAL_USERS,
 } from "@/data/initial-data";
 import {
   canCrudProkerWithoutPermission,
   canManageMembersAndPengurus,
   detectProdiFromEmail,
   formatNameFromCampusEmail,
-  generateTrackingCode,
   isValidNoWa,
   isValidNrp,
   isValidStudentPensEmail,
 } from "@/lib/utils";
-import { insertConfirmed, type SaveResult } from "@/services/confirmed-save";
-import { isSupabaseConfigured, supabase } from "@/services/supabase-client";
+import type { SaveResult } from "@/services/confirmed-save";
+import { fetchProfile, mapProfile, profileColumns, signInMember } from "@/services/member-auth";
+import { isSupabaseConfigured, sessionStorageKey, supabase } from "@/services/supabase-client";
 import type {
   Anggaran,
   Aspirasi,
   Berita,
   Divisi,
-  DivisiSlug,
   Dokumen,
   Galeri,
   KategoriDokumen,
@@ -43,7 +40,6 @@ import type {
   ProdiLamongan,
   Proker,
   StatusAspirasi,
-  StatusPersetujuanAnggaran,
   StatusProker,
   VisibilitasDokumen,
 } from "@/types/entities";
@@ -51,66 +47,17 @@ import type {
 export type UIStateSimulation = "normal" | "loading" | "empty" | "error";
 
 const portalTables = [
-  "divisi", "periode", "proker", "anggaran", "dokumen", "berita",
+  "divisi", "periode", "proker", "published_proker", "anggaran", "dokumen", "berita",
   "pengurus", "aspirasi", "pengguna", "galeri",
 ] as const;
 
 type PortalTable = typeof portalTables[number];
 type ReadState = Exclude<UIStateSimulation, "empty">;
 
-const STORAGE_KEY = "himakala_portal_state_v2_dynamic";
+type TrackedAspiration = Pick<Aspirasi, "nomor_pelacakan" | "status" | "tanggal_kirim" | "tanggapan">;
+type CreatedAspiration = TrackedAspiration & { id: string };
 
-interface StoredPortalState {
-  users: Pengguna[];
-  members: Pengurus[];
-  prokers: Proker[];
-  budgets: Anggaran[];
-  documents: Dokumen[];
-  newsList: Berita[];
-  gallery: Galeri[];
-  aspirations: Aspirasi[];
-  registrations: Pendaftaran[];
-  activityLogs: LogAktivitas[];
-  currentUser: Pengguna | null;
-}
-
-function loadStoredState(): Partial<StoredPortalState> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    return JSON.parse(raw) as Partial<StoredPortalState>;
-  } catch {
-    return {};
-  }
-}
-
-function saveLocalRecord<Key extends "users" | "aspirations" | "registrations">(
-  key: Key,
-  record: StoredPortalState[Key][number],
-  initialRecords: StoredPortalState[Key],
-  session?: Pengguna,
-) {
-  try {
-    const stored = loadStoredState();
-    const records = stored[key] ?? initialRecords;
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      ...stored,
-      [key]: [record, ...records.filter((entry) => entry.id !== record.id)],
-      ...(session ? { currentUser: session } : {}),
-    }));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-const localSaveError = "Data belum tersimpan. Periksa izin atau ruang penyimpanan browser, lalu coba lagi.";
-
-function mergeConfirmed<T extends { id: string }>(rows: T[], confirmed: Map<string, T>) {
-  const ids = new Set(rows.map((row) => row.id));
-  return [...Array.from(confirmed.values()).filter((row) => !ids.has(row.id)), ...rows];
-}
+const unavailableError = "Layanan HIMAKALA belum tersedia. Coba lagi nanti.";
 
 interface HimakalaStoreContextValue {
   periods: Periode[];
@@ -120,12 +67,13 @@ interface HimakalaStoreContextValue {
   divisions: Divisi[];
   members: Pengurus[];
   prokers: Proker[];
+  publishedProkers: Proker[];
   budgets: Anggaran[];
   documents: Dokumen[];
   newsList: Berita[];
   gallery: Galeri[];
   aspirations: Aspirasi[];
-  registrations: Pendaftaran[];
+  registrationCounts: Record<string, number>;
   users: Pengguna[];
   activityLogs: LogAktivitas[];
 
@@ -165,21 +113,8 @@ interface HimakalaStoreContextValue {
   toggleMemberActiveStatus: (
     userId: string
   ) => Promise<{ ok: boolean; error?: string }>;
-  loginAsUser: (userId: string) => void;
-  loginCustom: (nama: string, peran: PeranPengguna, divisiSlug?: DivisiSlug) => void;
   logout: () => void;
-  resetAllDynamicData: () => void;
-  createUserAccount: (payload: {
-    nama: string;
-    nrp?: string;
-    no_wa?: string;
-    email: string;
-    password: string;
-    confirmPassword?: string;
-    peran: PeranPengguna;
-    id_divisi: string | null;
-  }) => Promise<{ ok: boolean; error?: string }>;
-  deleteUserAccount: (userId: string) => Promise<void>;
+  deleteUserAccount: (userId: string) => Promise<{ ok: boolean; error?: string }>;
 
   // Aksi Publik / Anggota
   submitAspiration: (payload: {
@@ -188,7 +123,8 @@ interface HimakalaStoreContextValue {
     anonim: boolean;
     nama_pengirim?: string;
     kontak_opsional?: string;
-  }, submissionId: string) => Promise<SaveResult<Aspirasi>>;
+  }, submissionId: string) => Promise<SaveResult<CreatedAspiration>>;
+  trackAspiration: (code: string) => Promise<SaveResult<TrackedAspiration | null>>;
   registerForProker: (payload: {
     id_proker: string;
     nama: string;
@@ -211,7 +147,7 @@ interface HimakalaStoreContextValue {
     tanggal_selesai: string;
     status: StatusProker;
     progres: number;
-  }) => Promise<void> | void;
+  }) => Promise<boolean>;
   updateProker: (
     id: string,
     payload: {
@@ -221,11 +157,10 @@ interface HimakalaStoreContextValue {
       status: StatusProker;
       progres: number;
     }
-  ) => Promise<void> | void;
-  updateProkerProgress: (id: string, status: StatusProker, progres: number) => Promise<void> | void;
-  deleteProker: (id: string) => Promise<void> | void;
-  approveProkerPermission: (prokerId: string) => Promise<void> | void;
-  rejectProkerPermission: (prokerId: string) => Promise<void> | void;
+  ) => Promise<boolean>;
+  deleteProker: (id: string) => Promise<boolean>;
+  approveProkerPermission: (prokerId: string) => Promise<boolean>;
+  rejectProkerPermission: (prokerId: string) => Promise<boolean>;
 
   // CRUD Modul Divisi Lainnya
   upsertBudgetByTreasurer: (payload: {
@@ -233,88 +168,51 @@ interface HimakalaStoreContextValue {
     rencana: number;
     realisasi: number;
     keterangan: string;
-  }) => Promise<void> | void;
-  deleteBudget: (budgetId: string) => Promise<void> | void;
-  decideBudgetByChairman: (
-    budgetId: string,
-    decision: Extract<StatusPersetujuanAnggaran, "disetujui" | "revisi">,
-    catatan: string
-  ) => Promise<void> | void;
+  }) => Promise<boolean>;
+  deleteBudget: (budgetId: string) => Promise<boolean>;
   uploadDocument: (payload: {
     judul: string;
     kategori: KategoriDokumen;
     nomor_dokumen: string;
     ringkasan: string;
     visibilitas: VisibilitasDokumen;
-  }) => Promise<void> | void;
-  deleteDocument: (docId: string) => Promise<void> | void;
-  toggleDocumentVisibility: (docId: string) => Promise<void> | void;
+  }) => Promise<boolean>;
+  deleteDocument: (docId: string) => Promise<boolean>;
+  toggleDocumentVisibility: (docId: string) => Promise<boolean>;
   respondToAspiration: (
     aspirationId: string,
     status: StatusAspirasi,
     tanggapan: string
-  ) => Promise<void> | void;
-  deleteAspiration: (aspirationId: string) => Promise<void> | void;
+  ) => Promise<boolean>;
+  deleteAspiration: (aspirationId: string) => Promise<boolean>;
   createNewsArticle: (payload: {
     judul: string;
     ringkasan: string;
     isi: string;
     kategori: Berita["kategori"];
-  }) => Promise<void> | void;
-  deleteNewsArticle: (newsId: string) => Promise<void> | void;
-  addMember: (payload: {
-    nama: string;
-    jabatan: string;
-    prodi: ProdiLamongan;
-    id_divisi: string;
-  }) => Promise<void> | void;
-  deleteMember: (memberId: string) => Promise<void> | void;
+  }) => Promise<boolean>;
+  deleteNewsArticle: (newsId: string) => Promise<boolean>;
+  deleteMember: (memberId: string) => Promise<boolean>;
 }
 
 const HimakalaStoreContext = createContext<HimakalaStoreContextValue | null>(null);
 
 export function HimakalaStoreProvider({ children }: { children: React.ReactNode }) {
-  const initialStored = loadStoredState();
-  const inFlight = useRef(new Set<PortalTable>());
   const loadPortalTables = useRef<((tables: PortalTable[]) => void) | null>(null);
-  const confirmedUsers = useRef(new Map<string, Pengguna>());
-  const confirmedAspirations = useRef(new Map<string, Aspirasi>());
-
   const [periods, setPeriods] = useState<Periode[]>(INITIAL_PERIODS);
-  const [selectedPeriodId, setSelectedPeriodId] = useState<string>("periode-2026-2027");
+  const [selectedPeriodId, setSelectedPeriodId] = useState("periode-2026-2027");
   const [divisions, setDivisions] = useState<Divisi[]>(INITIAL_DIVISIONS);
-  const [members, setMembers] = useState<Pengurus[]>(
-    initialStored.members ?? INITIAL_MEMBERS
-  );
-  const [prokers, setProkers] = useState<Proker[]>(
-    initialStored.prokers ?? INITIAL_PROKER
-  );
-  const [budgets, setBudgets] = useState<Anggaran[]>(
-    initialStored.budgets ?? INITIAL_BUDGETS
-  );
-  const [documents, setDocuments] = useState<Dokumen[]>(
-    initialStored.documents ?? INITIAL_DOCUMENTS
-  );
-  const [newsList, setNewsList] = useState<Berita[]>(
-    initialStored.newsList ?? INITIAL_NEWS
-  );
-  const [gallery, setGallery] = useState<Galeri[]>(
-    initialStored.gallery ?? INITIAL_GALLERY
-  );
-  const [aspirations, setAspirations] = useState<Aspirasi[]>(
-    initialStored.aspirations ?? INITIAL_ASPIRATIONS
-  );
-  const [registrations, setRegistrations] = useState<Pendaftaran[]>(
-    initialStored.registrations ?? INITIAL_REGISTRATIONS
-  );
-  const [users, setUsers] = useState<Pengguna[]>(
-    initialStored.users && initialStored.users.length > 0
-      ? initialStored.users
-      : INITIAL_USERS
-  );
-  const [activityLogs, setActivityLogs] = useState<LogAktivitas[]>(
-    initialStored.activityLogs ?? INITIAL_ACTIVITY_LOGS
-  );
+  const [members, setMembers] = useState<Pengurus[]>(INITIAL_MEMBERS);
+  const [prokers, setProkers] = useState<Proker[]>(INITIAL_PROKER);
+  const [publishedProkers, setPublishedProkers] = useState<Proker[]>(INITIAL_PROKER);
+  const [budgets, setBudgets] = useState<Anggaran[]>(INITIAL_BUDGETS);
+  const [documents, setDocuments] = useState<Dokumen[]>(INITIAL_DOCUMENTS);
+  const [newsList, setNewsList] = useState<Berita[]>(INITIAL_NEWS);
+  const [gallery, setGallery] = useState<Galeri[]>(INITIAL_GALLERY);
+  const [aspirations, setAspirations] = useState<Aspirasi[]>(INITIAL_ASPIRATIONS);
+  const [registrationCounts, setRegistrationCounts] = useState<Record<string, number>>({});
+  const [users, setUsers] = useState<Pengguna[]>([]);
+  const activityLogs = INITIAL_ACTIVITY_LOGS;
 
   const [uiState, setUiState] = useState<UIStateSimulation>("normal");
   const [readStates, setReadStates] = useState(() =>
@@ -333,161 +231,138 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
       },
     };
   }
-  const [currentUser, setCurrentUser] = useState<Pengguna | null>(
-    initialStored.currentUser ?? null
-  );
+  const [currentUser, setCurrentUser] = useState<Pengguna | null>(null);
+  const sessionUserId = currentUser?.id;
+  const sessionRole = currentUser?.peran;
+  const sessionDivision = currentUser?.divisi_slug;
+
+  useEffect(() => {
+    // The previous browser cache included passwords and protected data.
+    try { window.localStorage.removeItem("himakala_portal_state_v2_dynamic"); } catch { /* Storage may be blocked. */ }
+    if (!supabase) return;
+    const client = supabase;
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    let revision = 0;
+    const { data: { subscription } } = client.auth.onAuthStateChange((_, session) => {
+      clearTimeout(pending);
+      const version = ++revision;
+      if (!session) {
+        setCurrentUser(null);
+        return;
+      }
+      // Supabase processes Auth callbacks under its session lock.
+      pending = setTimeout(() => {
+        void fetchProfile(session.user.id).then((profile) => {
+          if (version === revision) setCurrentUser(profile?.status === "aktif" ? profile : null);
+        }).catch(() => {
+          if (version === revision) setCurrentUser(null);
+        });
+      }, 0);
+    });
+    return () => {
+      revision++;
+      clearTimeout(pending);
+      subscription.unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     if (!supabase) return;
     const client = supabase;
-    const activeRequests = inFlight.current;
-    const controllers = new Set<AbortController>();
+    const activeRequests = new Map<PortalTable, AbortController>();
     let disposed = false;
-    let loadedDivisions = INITIAL_DIVISIONS;
-    let divisionRead: Promise<void> | undefined;
+    const canReadUsers = canManageMembersAndPengurus(sessionRole);
+    const canReadAspirations = sessionRole === "ketua_himakala" || (
+      (sessionRole === "ketua_divisi" || sessionRole === "pengurus_divisi") && sessionDivision === "dalam-negeri"
+    );
+    const allowedTables = portalTables.filter((table) =>
+      table === "pengguna" ? canReadUsers : table === "aspirasi" ? canReadAspirations : true
+    );
+    setUsers([]);
+    setAspirations([]);
+    setDocuments([]);
+    setBudgets([]);
+    setProkers([]);
+    setNewsList([]);
 
     function updateStatus(table: PortalTable, status: ReadState) {
       setReadStates((previous) => new Map(previous).set(table, status));
     }
 
     async function read(table: PortalTable) {
-      if (activeRequests.has(table)) return;
-      activeRequests.add(table);
-      updateStatus(table, "loading");
+      activeRequests.get(table)?.abort();
       const controller = new AbortController();
-      controllers.add(controller);
+      activeRequests.set(table, controller);
+      updateStatus(table, "loading");
       const timeout = setTimeout(() => controller.abort(), 12000);
 
       try {
-        const { data, error } = await client.from(table).select("*").abortSignal(controller.signal);
-        if (disposed) return;
+        const request = table === "published_proker"
+          ? client.rpc("himakala_published_programs")
+          : client.from(table).select(table === "pengguna" ? profileColumns : "*");
+        let { data, error } = await request.abortSignal(controller.signal);
+        // Keep the existing catalog usable against projects that have not applied the new migration yet.
+        if (table === "published_proker" && (error?.code === "PGRST202" || error?.code === "42883")) {
+          ({ data, error } = await client.from("proker").select("*")
+            .eq("status_izin", "disetujui").abortSignal(controller.signal));
+        }
+        if (disposed || activeRequests.get(table) !== controller) return;
         if (error || !Array.isArray(data)) {
           updateStatus(table, "error");
           return;
         }
 
         switch (table) {
-          case "divisi":
-            loadedDivisions = data.length > 0 ? data as Divisi[] : INITIAL_DIVISIONS;
-            setDivisions(loadedDivisions);
-            break;
+          case "divisi": setDivisions(data.length ? data as Divisi[] : INITIAL_DIVISIONS); break;
           case "periode": {
             const loaded = data as Periode[];
             if (loaded.length > 0) {
               setPeriods(loaded);
               setSelectedPeriodId((current) =>
-                loaded.find((period) => period.status_aktif)?.id ??
-                (loaded.some((period) => period.id === current) ? current : loaded[0].id)
+                (loaded.some((period) => period.id === current) ? current : undefined) ??
+                loaded.find((period) => period.status_aktif)?.id ?? loaded[0].id
               );
             }
             break;
           }
           case "proker": setProkers(data as Proker[]); break;
+          case "published_proker": setPublishedProkers(data as Proker[]); break;
           case "anggaran": setBudgets(data as Anggaran[]); break;
           case "dokumen": setDocuments(data as Dokumen[]); break;
           case "berita": setNewsList(data as Berita[]); break;
           case "pengurus": setMembers(data as Pengurus[]); break;
           case "galeri": setGallery(data as Galeri[]); break;
-          case "aspirasi":
-            setAspirations(mergeConfirmed(data as Aspirasi[], confirmedAspirations.current));
-            break;
-          case "pengguna": {
-            await divisionRead;
-            if (disposed) return;
-            if (data.length === 0) break;
-            const mappedUsers: Pengguna[] = data.map((u: Record<string, unknown>) => {
-              const matchedDiv = loadedDivisions.find((d) => d.id === u.id_divisi);
-              const role = (u.peran as PeranPengguna) || "anggota";
-              const fallbackSlug: DivisiSlug | undefined =
-                role === "ketua_himakala" || role === "sekretaris" || role === "bendahara"
-                  ? "bph"
-                  : matchedDiv?.slug;
-              const emailStr = String(u.email || "");
-              return {
-                id: String(u.id),
-                nrp: u.nrp ? String(u.nrp) : undefined,
-                no_wa: u.no_wa ? String(u.no_wa) : undefined,
-                prodi: (u.prodi as ProdiLamongan) || detectProdiFromEmail(emailStr),
-                nama: String(u.nama || formatNameFromCampusEmail(emailStr)),
-                email: emailStr,
-                password: u.password ? String(u.password) : "himakala123",
-                peran: role,
-                id_divisi: u.id_divisi ? String(u.id_divisi) : null,
-                divisi_slug: matchedDiv?.slug || fallbackSlug,
-                status: u.status_aktif === false ? "nonaktif" : "aktif",
-              };
-            });
-            setUsers(mergeConfirmed(mappedUsers, confirmedUsers.current));
-            break;
-          }
+          case "aspirasi": setAspirations(data as Aspirasi[]); break;
+          case "pengguna": setUsers((data as unknown as Parameters<typeof mapProfile>[0][]).map(mapProfile)); break;
         }
         updateStatus(table, "normal");
       } catch {
-        if (!disposed) updateStatus(table, "error");
+        if (!disposed && activeRequests.get(table) === controller) updateStatus(table, "error");
       } finally {
         clearTimeout(timeout);
-        controllers.delete(controller);
-        if (!disposed) {
-          activeRequests.delete(table);
-          if (table === "pengguna") confirmedUsers.current.clear();
-          if (table === "aspirasi") confirmedAspirations.current.clear();
-        }
+        if (activeRequests.get(table) === controller) activeRequests.delete(table);
       }
     }
 
     function load(tables: PortalTable[]) {
-      if (tables.includes("divisi") && !activeRequests.has("divisi")) {
-        divisionRead = read("divisi");
-      }
-      for (const table of tables) {
-        if (table !== "divisi") void read(table);
-      }
+      const requested = new Set(tables);
+      if (requested.has("proker")) requested.add("published_proker");
+      for (const table of requested) if (allowedTables.includes(table)) void read(table);
     }
 
     loadPortalTables.current = load;
-    load([...portalTables]);
+    load(allowedTables);
+    void client.rpc("himakala_event_counts").then(({ data, error }) => {
+      if (!disposed && !error && Array.isArray(data)) {
+        setRegistrationCounts(Object.fromEntries(data.map(({ id_proker, total }) => [id_proker, Number(total)])));
+      }
+    });
     return () => {
       disposed = true;
       loadPortalTables.current = null;
-      for (const controller of controllers) controller.abort();
-      activeRequests.clear();
+      for (const controller of activeRequests.values()) controller.abort();
     };
-  }, []);
-
-  // Simpan ke localStorage sebagai cache offline
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const stateToSave: StoredPortalState = {
-      users,
-      members,
-      prokers,
-      budgets,
-      documents,
-      newsList,
-      gallery,
-      aspirations,
-      registrations,
-      activityLogs,
-      currentUser,
-    };
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
-    } catch {
-      // A cache failure must not hide a form error or undo a confirmed server write.
-    }
-  }, [
-    users,
-    members,
-    prokers,
-    budgets,
-    documents,
-    newsList,
-    gallery,
-    aspirations,
-    registrations,
-    activityLogs,
-    currentUser,
-  ]);
+  }, [sessionUserId, sessionRole, sessionDivision]);
 
   const activePeriod =
     periods.find((p) => p.id === selectedPeriodId) || periods[0];
@@ -504,138 +379,25 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
     return new Date().toISOString().slice(0, 10);
   }
 
-  function appendLog(aksi: string, objek: string, actor = currentUser) {
-    const user = actor || {
-      id: "usr-anggota",
-      nama: "Anggota HIMAKALA",
-      peran: "anggota" as PeranPengguna,
-    };
-    const now = new Date();
-    const waktu = `${now.toISOString().slice(0, 10)} ${now
-      .toTimeString()
-      .slice(0, 5)}`;
-    setActivityLogs((prev) => [
-      {
-        id: `log-${Date.now()}`,
-        id_pengguna: user.id,
-        nama_pengguna: user.nama,
-        peran_pengguna: user.peran,
-        aksi,
-        objek,
-        waktu,
-      },
-      ...prev,
-    ]);
-  }
-
-  async function loginWithCredentials(
-    identifier: string,
-    password: string
-  ): Promise<{ ok: boolean; error?: string; user?: Pengguna }> {
+  async function loginWithCredentials(identifier: string, password: string) {
     const cleanInput = identifier.trim().toLowerCase();
-    const cleanPassword = password.trim();
-
-    if (!cleanInput || !cleanPassword) {
-      return { ok: false, error: "Email / NRP dan password wajib diisi." };
-    }
-
-    // 1. Cek langsung dari tabel `public.pengguna` di Supabase (berdasarkan email atau NRP)
-    if (isSupabaseConfigured && supabase) {
-      try {
-        const isEmail = cleanInput.includes("@");
-        const query = isEmail
-          ? supabase.from("pengguna").select("*").ilike("email", cleanInput).maybeSingle()
-          : supabase.from("pengguna").select("*").eq("nrp", cleanInput).maybeSingle();
-
-        const { data: dbUser } = await query;
-
-        if (dbUser) {
-          const dbPass = dbUser.password ? String(dbUser.password) : "himakala123";
-          if (dbPass !== cleanPassword) {
-            return { ok: false, error: "Password yang dimasukkan salah." };
-          }
-          if (dbUser.status_aktif === false) {
-            return {
-              ok: false,
-              error: "Akun anggota ini berstatus nonaktif. Hubungi Ketua atau Sekretaris HIMAKALA.",
-            };
-          }
-
-          const role = (dbUser.peran as PeranPengguna) || "anggota";
-          const matchedDiv = divisions.find((d) => d.id === dbUser.id_divisi);
-          const resolvedSlug: DivisiSlug | undefined =
-            matchedDiv?.slug ||
-            (role === "ketua_himakala" ||
-            role === "sekretaris" ||
-            role === "bendahara"
-              ? "bph"
-              : undefined);
-
-          const emailStr = String(dbUser.email || cleanInput);
-          const loggedUser: Pengguna = {
-            id: String(dbUser.id),
-            nrp: dbUser.nrp ? String(dbUser.nrp) : undefined,
-            no_wa: dbUser.no_wa ? String(dbUser.no_wa) : undefined,
-            prodi: (dbUser.prodi as ProdiLamongan) || detectProdiFromEmail(emailStr),
-            nama: String(dbUser.nama || formatNameFromCampusEmail(emailStr)),
-            email: emailStr,
-            peran: role,
-            id_divisi: dbUser.id_divisi ? String(dbUser.id_divisi) : null,
-            divisi_slug: resolvedSlug,
-            status: "aktif",
-          };
-
-          setCurrentUser(loggedUser);
-          appendLog(
-            `Login sebagai ${loggedUser.nama} (${loggedUser.peran})`,
-            `divisi: ${resolvedSlug || "anggota"}`,
-            loggedUser
-          );
-          return { ok: true, user: loggedUser };
-        }
-      } catch (err) {
-        console.warn("Pengecekan tabel pengguna Supabase gagal, cek daftar akun:", err);
+    if (!cleanInput || !password) return { ok: false, error: "Email / NRP dan password wajib diisi." };
+    if (!supabase) return { ok: false, error: unavailableError };
+    try {
+      const identity = await signInMember(cleanInput, password);
+      if (!identity) return { ok: false, error: "Email / NRP atau password tidak cocok, atau email belum terverifikasi." };
+      const profile = await fetchProfile(identity.id);
+      if (!profile || profile.status !== "aktif") {
+        await supabase.auth.signOut({ scope: "local" });
+        return { ok: false, error: "Profil anggota belum aktif. Hubungi Ketua atau Sekretaris HIMAKALA." };
       }
+      return { ok: true, user: profile };
+    } catch {
+      await supabase.auth.signOut({ scope: "local" });
+      return { ok: false, error: "Login belum dapat dikonfirmasi. Coba lagi." };
     }
-
-    // 2. Fallback cek dari daftar pengguna berdasarkan email atau NRP
-    const matchedLocal = users.find(
-      (u) =>
-        u.email.toLowerCase() === cleanInput ||
-        (u.nrp && u.nrp.toLowerCase() === cleanInput)
-    );
-    if (!matchedLocal) {
-      return {
-        ok: false,
-        error: "Email atau NRP belum terdaftar. Silakan registrasi terlebih dahulu jika Anda anggota.",
-      };
-    }
-
-    if (matchedLocal.status === "nonaktif") {
-      return {
-        ok: false,
-        error: "Status keanggotaan Anda sedang nonaktif. Hubungi Ketua atau Sekretaris HIMAKALA.",
-      };
-    }
-
-    const expectedPass = matchedLocal.password || "himakala123";
-    if (expectedPass !== cleanPassword) {
-      return { ok: false, error: "Password yang dimasukkan salah." };
-    }
-
-    setCurrentUser(matchedLocal);
-    appendLog(
-      `Login sebagai ${matchedLocal.nama} (${matchedLocal.peran})`,
-      `divisi: ${matchedLocal.divisi_slug || "anggota"}`,
-      matchedLocal
-    );
-    return { ok: true, user: matchedLocal };
   }
 
-  /**
-   * Registrasi Anggota Biasa HIMAKALA (NRP, No. WA, Email Kampus @...student.pens.ac.id, Password 2 kali)
-   * Dapat digunakan oleh mahasiswa secara mandiri (autoLogin = true) maupun oleh Ketua / Sekretaris (autoLogin = false).
-   */
   async function registerMemberAccount(payload: {
     nama?: string;
     nrp: string;
@@ -645,7 +407,7 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
     confirmPassword: string;
     prodi?: ProdiLamongan;
     autoLogin?: boolean;
-  }, submissionId: string): Promise<SaveResult<Pengguna>> {
+  }, _submissionId: string): Promise<SaveResult<Pengguna>> {
     const cleanNrp = payload.nrp.trim();
     const cleanWa = payload.no_wa.replace(/[\s-]/g, "").trim();
     const cleanEmail = payload.email.trim().toLowerCase();
@@ -696,394 +458,90 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
       };
     }
 
-    const knownUsers = supabase ? users : loadStoredState().users ?? users;
-    const duplicateEmail = knownUsers.some(
-      (u) => u.id !== submissionId && u.email.toLowerCase() === cleanEmail
-    );
-    if (duplicateEmail) {
-      return {
-        ok: false,
-        error: "Email kampus tersebut sudah terdaftar sebagai anggota.",
-      };
-    }
-
-    const duplicateNrp = knownUsers.some((u) => u.id !== submissionId && u.nrp === cleanNrp);
-    if (duplicateNrp) {
-      return {
-        ok: false,
-        error: "NRP tersebut sudah terdaftar sebagai anggota.",
-      };
-    }
-
-    const resolvedNama =
-      payload.nama && payload.nama.trim().length >= 2
-        ? payload.nama.trim()
-        : formatNameFromCampusEmail(cleanEmail);
-    const resolvedProdi = payload.prodi || detectProdiFromEmail(cleanEmail);
-
-    const newMember: Pengguna = {
-      id: submissionId,
+    if (!supabase) return { ok: false, error: unavailableError };
+    const profile = {
+      nama: payload.nama?.trim() || formatNameFromCampusEmail(cleanEmail),
       nrp: cleanNrp,
       no_wa: cleanWa,
-      prodi: resolvedProdi,
-      nama: resolvedNama,
+      prodi: payload.prodi || detectProdiFromEmail(cleanEmail),
+    };
+    const saveError = "Registrasi belum dapat dikonfirmasi. Periksa email dan NRP, lalu coba lagi.";
+    if (payload.autoLogin === false) {
+      const { data, error } = await supabase.functions.invoke<{ auth_user_id: string }>("member-auth", {
+        body: { action: "create-member", email: cleanEmail, password: pass1, ...profile },
+      });
+      if (error || !data?.auth_user_id) return { ok: false, error: saveError };
+      const savedProfile = await fetchProfile(data.auth_user_id);
+      if (!savedProfile) return { ok: false, error: saveError };
+      loadPortalTables.current?.(["pengguna"]);
+      return { ok: true, data: savedProfile };
+    }
+    const { data, error } = await supabase.auth.signUp({
       email: cleanEmail,
       password: pass1,
-      peran: "anggota",
-      id_divisi: null,
-      divisi_slug: undefined,
-      status: "aktif",
+      options: { data: { himakala_profile: profile } },
+    });
+    if (error || !data.user || data.user.identities?.length === 0) return { ok: false, error: saveError };
+    return {
+      ok: true,
+      data: { ...profile, id: data.user.id, email: cleanEmail, peran: "anggota", status: "aktif" },
     };
-
-    if (supabase) {
-      const result = await insertConfirmed<{ id: string }>(supabase, "pengguna", {
-        id: newMember.id,
-        nama: newMember.nama,
-        nrp: newMember.nrp,
-        no_wa: newMember.no_wa,
-        prodi: newMember.prodi,
-        email: newMember.email,
-        password: newMember.password,
-        peran: "anggota",
-        id_divisi: null,
-        status_aktif: true,
-      }, "id", "Registrasi belum dapat dikonfirmasi. Coba lagi.", "Email kampus atau NRP sudah terdaftar.");
-      if (!result.ok) return result;
-      if (inFlight.current.has("pengguna")) confirmedUsers.current.set(newMember.id, newMember);
-    } else if (!saveLocalRecord("users", newMember, users, payload.autoLogin === false ? undefined : newMember)) {
-      return { ok: false, error: localSaveError };
-    }
-
-    setUsers((prev) => [newMember, ...prev.filter((user) => user.id !== newMember.id)]);
-    appendLog(
-      `Registrasi Anggota Aktif HIMAKALA: ${newMember.nama} (${newMember.nrp})`,
-      `anggota: ${newMember.email}`,
-      payload.autoLogin === false ? currentUser : newMember
-    );
-
-    if (payload.autoLogin !== false) {
-      setCurrentUser(newMember);
-    }
-
-    return { ok: true, data: newMember };
   }
 
-  /**
-   * Mengangkat Anggota Aktif HIMAKALA menjadi Pengurus HIMAKALA.
-   * Syarat mutlak:
-   * 1. Hanya Ketua HIMAKALA (`ketua_himakala`) dan Sekretaris (`sekretaris`) yang berhak mengangkat pengurus.
-   * 2. Calon pengurus wajib terdaftar sebagai Anggota Aktif HIMAKALA (`status === "aktif"`).
-   */
+  async function changeMembership(
+    targetId: string,
+    action: "aktif" | "nonaktif" | "angkat" | "berhentikan" | "hapus",
+    fields: Record<string, string> = {},
+  ) {
+    if (!supabase || !canManageMembersAndPengurus(currentUser?.peran)) {
+      return { ok: false, error: "Akses pengelolaan anggota tidak tersedia." };
+    }
+    const { error } = await supabase.rpc("himakala_manage_member", {
+      target_id: targetId, action, ...fields,
+    });
+    if (error) return { ok: false, error: "Perubahan anggota gagal atau tidak diizinkan." };
+    loadPortalTables.current?.(["pengguna", "pengurus"]);
+    return { ok: true };
+  }
+
   async function appointMemberAsPengurus(payload: {
     userId: string;
     peran: Exclude<PeranPengguna, "anggota">;
     id_divisi: string;
     jabatan: string;
     prodi?: ProdiLamongan;
-  }): Promise<{ ok: boolean; error?: string }> {
-    if (!canManageMembersAndPengurus(currentUser?.peran)) {
-      return {
-        ok: false,
-        error: "Hanya Ketua HIMAKALA dan Sekretaris yang dapat mengangkat pengurus.",
-      };
+  }) {
+    const candidate = users.find((user) => user.id === payload.userId);
+    if (!candidate || candidate.status !== "aktif") {
+      return { ok: false, error: "Hanya anggota aktif yang dapat diangkat." };
     }
-
-    const candidate = users.find((u) => u.id === payload.userId);
-    if (!candidate) {
-      return {
-        ok: false,
-        error: "Calon pengurus tidak ditemukan di daftar Anggota HIMAKALA.",
-      };
-    }
-
-    if (candidate.status !== "aktif") {
-      return {
-        ok: false,
-        error:
-          "Syarat menjadi pengurus HIMAKALA adalah harus berstatus Anggota Aktif HIMAKALA terlebih dahulu.",
-      };
-    }
-
-    const matchedDiv =
-      divisions.find((d) => d.id === payload.id_divisi) || divisions[0];
-    const resolvedSlug: DivisiSlug =
-      payload.peran === "ketua_himakala" ||
-      payload.peran === "sekretaris" ||
-      payload.peran === "bendahara"
-        ? "bph"
-        : matchedDiv?.slug || "bph";
-    const resolvedDivId =
-      divisions.find((d) => d.slug === resolvedSlug)?.id || payload.id_divisi;
-    const resolvedProdi =
-      payload.prodi || candidate.prodi || detectProdiFromEmail(candidate.email);
-    const resolvedJabatan = payload.jabatan.trim() || "Pengurus Divisi";
-
-    // 1. Perbarui role (`peran_pengguna`) & divisi pada akun anggota aktif
-    setUsers((prev) =>
-      prev.map((u) =>
-        u.id === candidate.id
-          ? {
-              ...u,
-              peran: payload.peran,
-              id_divisi: resolvedDivId,
-              divisi_slug: resolvedSlug,
-              prodi: resolvedProdi,
-            }
-          : u
-      )
-    );
-
-    // 2. Tambahkan atau perbarui pada daftar struktur Pengurus 6 Divisi (`public.pengurus`)
-    const existingPengurus = members.find(
-      (m) =>
-        m.id_pengguna === candidate.id ||
-        (candidate.nrp && m.nrp === candidate.nrp) ||
-        m.nama.toLowerCase() === candidate.nama.toLowerCase()
-    );
-
-    if (existingPengurus) {
-      setMembers((prev) =>
-        prev.map((m) =>
-          m.id === existingPengurus.id
-            ? {
-                ...m,
-                id_pengguna: candidate.id,
-                nrp: candidate.nrp,
-                email: candidate.email,
-                no_wa: candidate.no_wa,
-                nama: candidate.nama,
-                jabatan: resolvedJabatan,
-                prodi: resolvedProdi,
-                id_divisi: resolvedDivId,
-              }
-            : m
-        )
-      );
-    } else {
-      const createdPengurus: Pengurus = {
-        id: `mem-${Date.now()}`,
-        id_pengguna: candidate.id,
-        nrp: candidate.nrp,
-        email: candidate.email,
-        no_wa: candidate.no_wa,
-        nama: candidate.nama,
-        jabatan: resolvedJabatan,
-        prodi: resolvedProdi,
-        id_divisi: resolvedDivId,
-        status_verifikasi: true,
-        id_periode: selectedPeriodId,
-      };
-      setMembers((prev) => [...prev, createdPengurus]);
-
-      if (isSupabaseConfigured && supabase) {
-        supabase
-          .from("pengurus")
-          .insert([
-            {
-              nama: createdPengurus.nama,
-              jabatan: createdPengurus.jabatan,
-              prodi: createdPengurus.prodi,
-              id_divisi: createdPengurus.id_divisi,
-              id_periode: createdPengurus.id_periode,
-              status_verifikasi: true,
-            },
-          ])
-          .then();
-      }
-    }
-
-    if (isSupabaseConfigured && supabase) {
-      await supabase
-        .from("pengguna")
-        .update({
-          peran: payload.peran,
-          id_divisi: resolvedDivId,
-        })
-        .eq("email", candidate.email);
-    }
-
-    appendLog(
-      `Mengangkat Anggota Aktif ${candidate.nama} (${candidate.nrp || candidate.email}) menjadi ${resolvedJabatan}`,
-      `pengurus: ${candidate.email}`
-    );
-
-    return { ok: true };
+    const forBph = ["ketua_himakala", "sekretaris", "bendahara"].includes(payload.peran);
+    const divisionId = forBph ? divisions.find((division) => division.slug === "bph")?.id : payload.id_divisi;
+    if (!divisionId) return { ok: false, error: "Divisi belum tersedia." };
+    return changeMembership(candidate.id, "angkat", {
+      target_role: payload.peran, division_id: divisionId, period_id: selectedPeriodId,
+      job_title: payload.jabatan.trim() || "Pengurus Divisi",
+      study_program: payload.prodi || candidate.prodi || detectProdiFromEmail(candidate.email),
+    });
   }
 
-  /**
-   * Mengubah status keanggotaan (Aktif <-> Nonaktif) oleh Ketua HIMAKALA atau Sekretaris.
-   * Jika anggota dinonaktifkan, jabatan kepengurusannya otomatis dicabut karena syarat pengurus adalah Anggota Aktif.
-   */
-  async function toggleMemberActiveStatus(
-    userId: string
-  ): Promise<{ ok: boolean; error?: string }> {
-    if (!canManageMembersAndPengurus(currentUser?.peran)) {
-      return {
-        ok: false,
-        error: "Hanya Ketua HIMAKALA dan Sekretaris yang dapat mengubah status keanggotaan.",
-      };
-    }
-
-    const target = users.find((u) => u.id === userId);
-    if (!target) {
-      return { ok: false, error: "Data anggota tidak ditemukan." };
-    }
-
-    const nextStatus = target.status === "aktif" ? "nonaktif" : "aktif";
-
-    setUsers((prev) =>
-      prev.map((u) =>
-        u.id === userId
-          ? {
-              ...u,
-              status: nextStatus,
-              // Bila tidak lagi menjadi anggota aktif, otomatis kembali menjadi anggota biasa
-              peran: nextStatus === "nonaktif" ? "anggota" : u.peran,
-              id_divisi: nextStatus === "nonaktif" ? null : u.id_divisi,
-              divisi_slug: nextStatus === "nonaktif" ? undefined : u.divisi_slug,
-            }
-          : u
-      )
-    );
-
-    if (nextStatus === "nonaktif") {
-      setMembers((prev) =>
-        prev.filter(
-          (m) =>
-            m.id_pengguna !== userId &&
-            m.nama.toLowerCase() !== target.nama.toLowerCase()
-        )
-      );
-    }
-
-    if (isSupabaseConfigured && supabase) {
-      await supabase
-        .from("pengguna")
-        .update({
-          status_aktif: nextStatus === "aktif",
-          ...(nextStatus === "nonaktif" ? { peran: "anggota", id_divisi: null } : {}),
-        })
-        .eq("email", target.email);
-    }
-
-    appendLog(
-      `Mengubah status keanggotaan ${target.nama} menjadi ${nextStatus.toUpperCase()}`,
-      `anggota: ${target.email}`
-    );
-
-    return { ok: true };
-  }
-
-  async function createUserAccount(payload: {
-    nama: string;
-    nrp?: string;
-    no_wa?: string;
-    email: string;
-    password: string;
-    confirmPassword?: string;
-    peran: PeranPengguna;
-    id_divisi: string | null;
-  }): Promise<{ ok: boolean; error?: string }> {
-    if (!canManageMembersAndPengurus(currentUser?.peran)) {
-      return {
-        ok: false,
-        error: "Hanya Ketua HIMAKALA dan Sekretaris yang dapat menambah anggota.",
-      };
-    }
-
-    return registerMemberAccount({
-      nama: payload.nama,
-      nrp: payload.nrp || "",
-      no_wa: payload.no_wa || "",
-      email: payload.email,
-      password: payload.password,
-      confirmPassword: payload.confirmPassword ?? payload.password,
-      autoLogin: false,
-    }, crypto.randomUUID());
+  async function toggleMemberActiveStatus(userId: string) {
+    const target = users.find((user) => user.id === userId);
+    if (!target) return { ok: false, error: "Data anggota tidak ditemukan." };
+    return changeMembership(userId, target.status === "aktif" ? "nonaktif" : "aktif");
   }
 
   async function deleteUserAccount(userId: string) {
-    if (!canManageMembersAndPengurus(currentUser?.peran)) return;
-    const target = users.find((u) => u.id === userId);
-    setUsers((prev) => prev.filter((u) => u.id !== userId));
-    if (target) {
-      setMembers((prev) =>
-        prev.filter(
-          (m) =>
-            m.id_pengguna !== userId &&
-            m.nama.toLowerCase() !== target.nama.toLowerCase()
-        )
-      );
-    }
-    appendLog("Menghapus akun anggota", `pengguna: ${userId}`);
-    if (isSupabaseConfigured && supabase) {
-      await supabase.from("pengguna").delete().eq("id", userId);
-    }
+    return changeMembership(userId, "hapus");
   }
 
-  function loginAsUser(userId: string) {
-    const found = users.find((u) => u.id === userId);
-    if (!found || found.peran === "anggota") {
-      setCurrentUser(null);
-      return;
-    }
-    setCurrentUser(found);
-    appendLog(
-      `Login kepengurusan sebagai ${found.nama}`,
-      `divisi: ${found.divisi_slug || "bph"}`,
-      found
-    );
-  }
-
-  function loginCustom(
-    nama: string,
-    peran: PeranPengguna,
-    divisiSlug?: DivisiSlug
-  ) {
-    if (peran === "anggota") {
-      setCurrentUser(null);
-      return;
-    }
-    const effectiveDivisi: DivisiSlug =
-      peran === "ketua_himakala" || peran === "sekretaris" || peran === "bendahara"
-        ? "bph"
-        : divisiSlug || "luar-negeri";
-
-    const customUser: Pengguna = {
-      id: `usr-${Date.now()}`,
-      nama: nama.trim() || "Pengurus HIMAKALA",
-      email: `${peran}@himakala.pens.ac.id`,
-      peran,
-      divisi_slug: effectiveDivisi,
-      status: "aktif",
-    };
-    setCurrentUser(customUser);
-    appendLog(
-      `Login kepengurusan sebagai ${customUser.nama}`,
-      `divisi: ${effectiveDivisi}`,
-      customUser
-    );
-  }
-
-  function logout() {
-    if (currentUser) {
-      appendLog("Logout kembali ke mode Anggota (Hanya Baca)", "sesi: auth", currentUser);
-    }
+  async function logout() {
     setCurrentUser(null);
-  }
-
-  function resetAllDynamicData() {
-    setMembers([]);
-    setProkers([]);
-    setBudgets([]);
-    setDocuments([]);
-    setNewsList([]);
-    setGallery([]);
-    setAspirations([]);
-    setRegistrations([]);
-    setActivityLogs([]);
-    if (typeof window !== "undefined") {
-      window.localStorage.removeItem(STORAGE_KEY);
+    if (!supabase) return;
+    const { error } = await supabase.auth.signOut({ scope: "local" });
+    if (error) {
+      window.sessionStorage.removeItem(sessionStorageKey);
+      window.location.assign("/");
     }
   }
 
@@ -1093,608 +551,172 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
     anonim: boolean;
     nama_pengirim?: string;
     kontak_opsional?: string;
-  }, submissionId: string): Promise<SaveResult<Aspirasi>> {
-    let newRecord: Aspirasi = {
-      id: submissionId,
-      nomor_pelacakan: generateTrackingCode(new Date().getFullYear()),
-      kategori: payload.kategori,
-      isi: payload.isi.trim(),
-      anonim: payload.anonim,
-      nama_pengirim: payload.anonim ? null : payload.nama_pengirim?.trim() || null,
-      kontak_opsional: payload.anonim ? null : payload.kontak_opsional?.trim() || null,
-      status: "diterima",
-      tanggapan: null,
-      tanggal_kirim: todayStr(),
-      tanggal_respon: null,
-    };
-    if (supabase) {
-      const result = await insertConfirmed<Aspirasi>(
-        supabase, "aspirasi", { ...newRecord },
-        "id,nomor_pelacakan,kategori,isi,anonim,nama_pengirim,kontak_opsional,status,tanggapan,tanggal_kirim,tanggal_respon",
-        "Penyimpanan aspirasi belum dapat dikonfirmasi. Coba lagi.",
-      );
-      if (!result.ok) return result;
-      newRecord = result.data;
-      if (inFlight.current.has("aspirasi")) confirmedAspirations.current.set(newRecord.id, newRecord);
-    } else {
-      const existing = loadStoredState().aspirations ?? aspirations;
-      while (existing.some((record) => record.nomor_pelacakan === newRecord.nomor_pelacakan)) {
-        newRecord.nomor_pelacakan = generateTrackingCode(new Date().getFullYear());
-      }
-      if (!saveLocalRecord("aspirations", newRecord, aspirations)) {
-        return { ok: false, error: localSaveError };
-      }
-    }
-
-    setAspirations((prev) => [newRecord, ...prev.filter((record) => record.id !== newRecord.id)]);
-    return { ok: true, data: newRecord };
-  }
-
-  async function registerForProker(payload: {
-    id_proker: string;
-    nama: string;
-    nrp: string;
-    prodi: ProdiLamongan;
-    peran_dipilih: "Peserta" | "Panitia";
-    kontak: string;
-    alasan: string;
-  }, submissionId: string): Promise<SaveResult<Pendaftaran>> {
-    let created: Pendaftaran = {
-      id: submissionId,
-      ...payload,
-      tanggal_daftar: todayStr(),
-    };
-
-    if (supabase) {
-      const result = await insertConfirmed<Pendaftaran>(
-        supabase, "pendaftaran", { ...created },
-        "id,id_proker,nama,nrp,prodi,peran_dipilih,kontak,alasan,tanggal_daftar",
-        "Pendaftaran kegiatan belum dapat dikonfirmasi. Coba lagi.",
-      );
-      if (!result.ok) return result;
-      created = result.data;
-    } else if (!saveLocalRecord("registrations", created, registrations)) {
-      return { ok: false, error: localSaveError };
-    }
-
-    setRegistrations((prev) => [created, ...prev.filter((record) => record.id !== created.id)]);
-    return { ok: true, data: created };
-  }
-
-  // ==========================================================================
-  // CRUD PROKER
-  // ==========================================================================
-  function createProker(payload: {
-    judul: string;
-    deskripsi: string;
-    tujuan: string;
-    target_peserta: string;
-    id_divisi: string;
-    pic: string;
-    tanggal_mulai: string;
-    tanggal_selesai: string;
-    status: StatusProker;
-    progres: number;
-  }) {
-    if (!currentUser || currentUser.peran === "anggota") return;
-
-    const bebasIzin = canCrudProkerWithoutPermission(currentUser.peran);
-    const slug = payload.judul
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/(^-|-$)/g, "");
-
-    const created: Proker = {
-      id: `proker-${Date.now()}`,
-      slug: `${slug || "proker"}-${Date.now().toString().slice(-3)}`,
-      ...payload,
-      tahap_selesai: Math.max(0, Math.round((payload.progres / 100) * 5)),
-      total_tahap: 5,
-      id_periode: selectedPeriodId,
-      terakhir_diperbarui: todayStr(),
-      status_izin: bebasIzin ? "disetujui" : "menunggu_izin_kabid",
-      aksi_pengajuan: "buat",
-      pengusul_nama: currentUser.nama,
-      pengusul_peran: currentUser.peran,
-    };
-
-    setProkers((prev) => [created, ...prev]);
-    appendLog(
-      bebasIzin
-        ? `Menambah proker (Tanpa Izin): ${created.judul}`
-        : `Mengajukan proker baru (Menunggu Izin Ketua Divisi): ${created.judul}`,
-      `proker: ${created.judul}`
-    );
-
-    if (isSupabaseConfigured && supabase) {
-      supabase.from("proker").insert([{
-        slug: created.slug,
-        judul: created.judul,
-        deskripsi: created.deskripsi,
-        tujuan: created.tujuan,
-        target_peserta: created.target_peserta,
-        id_divisi: created.id_divisi,
-        pic: created.pic,
-        tanggal_mulai: created.tanggal_mulai,
-        tanggal_selesai: created.tanggal_selesai,
-        status: created.status,
-        progres: created.progres,
-        tahap_selesai: created.tahap_selesai,
-        total_tahap: created.total_tahap,
-        id_periode: created.id_periode,
-        status_izin: created.status_izin,
-        aksi_pengajuan: created.aksi_pengajuan,
-        pengusul_nama: created.pengusul_nama,
-        pengusul_peran: created.pengusul_peran,
-      }]).then(({ error }) => {
-        if (error) console.error("Supabase insert proker error:", error);
-      });
-    }
-  }
-
-  function updateProker(
-    id: string,
-    payload: {
-      judul: string;
-      deskripsi: string;
-      pic: string;
-      status: StatusProker;
-      progres: number;
-    }
-  ) {
-    if (!currentUser || currentUser.peran === "anggota") return;
-    const bebasIzin = canCrudProkerWithoutPermission(currentUser.peran);
-
-    setProkers((prev) =>
-      prev.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              judul: payload.judul.trim() || item.judul,
-              deskripsi: payload.deskripsi.trim(),
-              pic: payload.pic.trim() || item.pic,
-              status: payload.status,
-              progres: payload.progres,
-              tahap_selesai: Math.round((payload.progres / 100) * item.total_tahap),
-              terakhir_diperbarui: todayStr(),
-              status_izin: bebasIzin ? "disetujui" : "menunggu_izin_kabid",
-              aksi_pengajuan: "ubah",
-              pengusul_nama: currentUser.nama,
-              pengusul_peran: currentUser.peran,
-            }
-          : item
-      )
-    );
-
-    appendLog(
-      bebasIzin
-        ? `Memperbarui proker (Tanpa Izin): ${payload.judul}`
-        : `Mengajukan update proker (Menunggu Izin Ketua Divisi): ${payload.judul}`,
-      `proker: ${id}`
-    );
-
-    if (isSupabaseConfigured && supabase) {
-      supabase.from("proker").update({
-        judul: payload.judul,
-        deskripsi: payload.deskripsi,
-        pic: payload.pic,
-        status: payload.status,
-        progres: payload.progres,
-        status_izin: bebasIzin ? "disetujui" : "menunggu_izin_kabid",
-        aksi_pengajuan: "ubah",
-        pengusul_nama: currentUser.nama,
-        pengusul_peran: currentUser.peran,
-      }).eq("id", id).then(({ error }) => {
-        if (error) console.error("Supabase update proker error:", error);
-      });
-    }
-  }
-
-  function updateProkerProgress(id: string, status: StatusProker, progres: number) {
-    if (!currentUser || currentUser.peran === "anggota") return;
-    const bebasIzin = canCrudProkerWithoutPermission(currentUser.peran);
-
-    setProkers((prev) =>
-      prev.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              status,
-              progres,
-              tahap_selesai: Math.round((progres / 100) * item.total_tahap),
-              terakhir_diperbarui: todayStr(),
-              status_izin: bebasIzin ? "disetujui" : "menunggu_izin_kabid",
-              aksi_pengajuan: "ubah",
-              pengusul_nama: currentUser.nama,
-              pengusul_peran: currentUser.peran,
-            }
-          : item
-      )
-    );
-
-    appendLog(
-      bebasIzin
-        ? `Update progres proker (${progres}%)`
-        : `Mengajukan update progres (${progres}%) ke Ketua Divisi`,
-      `proker: ${id}`
-    );
-  }
-
-  function deleteProker(id: string) {
-    if (!currentUser || currentUser.peran === "anggota") return;
-    const bebasIzin = canCrudProkerWithoutPermission(currentUser.peran);
-
-    if (bebasIzin) {
-      setProkers((prev) => prev.filter((item) => item.id !== id));
-      appendLog("Menghapus proker (Tanpa Izin)", `proker: ${id}`);
-      if (isSupabaseConfigured && supabase) {
-        supabase.from("proker").delete().eq("id", id).then(({ error }) => {
-          if (error) console.error("Supabase delete proker error:", error);
-        });
-      }
-    } else {
-      setProkers((prev) =>
-        prev.map((item) =>
-          item.id === id
-            ? {
-                ...item,
-                status_izin: "menunggu_izin_kabid",
-                aksi_pengajuan: "hapus",
-                pengusul_nama: currentUser.nama,
-                pengusul_peran: currentUser.peran,
-              }
-            : item
-        )
-      );
-      appendLog(
-        "Mengajukan penghapusan proker (Menunggu Izin Ketua Divisi)",
-        `proker: ${id}`
-      );
-    }
-  }
-
-  function approveProkerPermission(prokerId: string) {
-    if (!currentUser) return;
-    if (
-      currentUser.peran !== "ketua_divisi" &&
-      currentUser.peran !== "ketua_himakala"
-    ) {
-      return;
-    }
-
-    const target = prokers.find((p) => p.id === prokerId);
-    if (!target) return;
-
-    if (target.aksi_pengajuan === "hapus") {
-      setProkers((prev) => prev.filter((p) => p.id !== prokerId));
-      appendLog(`Menyetujui penghapusan proker: ${target.judul}`, `proker: ${prokerId}`);
-      if (isSupabaseConfigured && supabase) {
-        supabase.from("proker").delete().eq("id", prokerId).then();
-      }
-      return;
-    }
-
-    setProkers((prev) =>
-      prev.map((p) =>
-        p.id === prokerId
-          ? {
-              ...p,
-              status_izin: "disetujui",
-              terakhir_diperbarui: todayStr(),
-            }
-          : p
-      )
-    );
-    appendLog(`Menyetujui pengajuan proker divisi: ${target.judul}`, `proker: ${prokerId}`);
-    if (isSupabaseConfigured && supabase) {
-      supabase.from("proker").update({ status_izin: "disetujui" }).eq("id", prokerId).then();
-    }
-  }
-
-  function rejectProkerPermission(prokerId: string) {
-    if (!currentUser) return;
-    if (
-      currentUser.peran !== "ketua_divisi" &&
-      currentUser.peran !== "ketua_himakala"
-    ) {
-      return;
-    }
-
-    const target = prokers.find((p) => p.id === prokerId);
-    if (!target) return;
-
-    if (target.aksi_pengajuan === "buat") {
-      setProkers((prev) => prev.filter((p) => p.id !== prokerId));
-      if (isSupabaseConfigured && supabase) {
-        supabase.from("proker").delete().eq("id", prokerId).then();
-      }
-    } else {
-      setProkers((prev) =>
-        prev.map((p) =>
-          p.id === prokerId
-            ? {
-                ...p,
-                status_izin: "disetujui",
-                aksi_pengajuan: "ubah",
-              }
-            : p
-        )
-      );
-    }
-    appendLog(`Menolak pengajuan proker: ${target.judul}`, `proker: ${prokerId}`);
-  }
-
-  // ==========================================================================
-  // CRUD MODUL LAINNYA (ANGGARAN, DOKUMEN, BERITA, PENGURUS, ASPIRASI)
-  // ==========================================================================
-  function upsertBudgetByTreasurer(payload: {
-    id_proker: string;
-    rencana: number;
-    realisasi: number;
-    keterangan: string;
-  }) {
-    setBudgets((prev) => {
-      const existing = prev.find((b) => b.id_proker === payload.id_proker);
-      if (existing) {
-        return prev.map((b) =>
-          b.id_proker === payload.id_proker
-            ? {
-                ...b,
-                rencana: payload.rencana,
-                realisasi: payload.realisasi,
-                keterangan: payload.keterangan,
-                status_persetujuan: "disetujui",
-                terakhir_diperbarui: todayStr(),
-              }
-            : b
-        );
-      }
-      return [
-        {
-          id: `ang-${Date.now()}`,
-          id_proker: payload.id_proker,
-          rencana: payload.rencana,
-          realisasi: payload.realisasi,
-          keterangan: payload.keterangan,
-          status_persetujuan: "disetujui",
-          terakhir_diperbarui: todayStr(),
-        },
-        ...prev,
-      ];
+  }, submissionId: string): Promise<SaveResult<CreatedAspiration>> {
+    if (!supabase) return { ok: false, error: unavailableError };
+    const { data, error } = await supabase.rpc("himakala_submit_aspiration", {
+      submission_id: submissionId, category: payload.kategori, message: payload.isi,
+      anonymous: payload.anonim, sender_name: payload.nama_pengirim ?? null,
+      contact: payload.kontak_opsional ?? null,
     });
-    appendLog("Menyimpan anggaran proker", `anggaran: ${payload.id_proker}`);
-
-    if (isSupabaseConfigured && supabase) {
-      supabase.from("anggaran").upsert([{
-        id_proker: payload.id_proker,
-        rencana: payload.rencana,
-        realisasi: payload.realisasi,
-        keterangan: payload.keterangan,
-        status_persetujuan: "disetujui",
-      }]).then();
+    if (error || data?.id !== submissionId) {
+      return { ok: false, error: "Penyimpanan aspirasi belum dapat dikonfirmasi. Coba lagi." };
     }
+    return { ok: true, data };
   }
 
-  function deleteBudget(budgetId: string) {
-    setBudgets((prev) => prev.filter((b) => b.id !== budgetId));
-    appendLog("Menghapus item anggaran", `anggaran: ${budgetId}`);
-    if (isSupabaseConfigured && supabase) {
-      supabase.from("anggaran").delete().eq("id", budgetId).then();
+  async function trackAspiration(code: string): Promise<SaveResult<TrackedAspiration | null>> {
+    if (!supabase) return { ok: false, error: unavailableError };
+    const { data, error } = await supabase.rpc("himakala_track_aspiration", { tracking_code: code });
+    if (error) return { ok: false, error: "Gagal memeriksa tiket. Coba lagi." };
+    return { ok: true, data };
+  }
+
+  async function registerForProker(payload: Omit<Pendaftaran, "id" | "tanggal_daftar">, submissionId: string): Promise<SaveResult<Pendaftaran>> {
+    if (!supabase) return { ok: false, error: unavailableError };
+    const { data, error } = await supabase.rpc("himakala_register_event", {
+      submission_id: submissionId, program_id: payload.id_proker, full_name: payload.nama,
+      student_number: payload.nrp, study_program: payload.prodi, participation: payload.peran_dipilih,
+      phone: payload.kontak, reason: payload.alasan,
+    });
+    if (error || data !== submissionId) return { ok: false, error: "Pendaftaran belum dapat dikonfirmasi. Coba lagi." };
+
+    const counts = await supabase.rpc("himakala_event_counts");
+    if (!counts.error && Array.isArray(counts.data)) {
+      setRegistrationCounts(Object.fromEntries(counts.data.map(({ id_proker, total }) => [id_proker, Number(total)])));
     }
+    return { ok: true, data: { ...payload, id: submissionId, tanggal_daftar: todayStr() } };
   }
 
-  function decideBudgetByChairman(
-    budgetId: string,
-    decision: Extract<StatusPersetujuanAnggaran, "disetujui" | "revisi">,
-    catatan: string
-  ) {
-    setBudgets((prev) =>
-      prev.map((b) =>
-        b.id === budgetId
-          ? {
-              ...b,
-              status_persetujuan: decision,
-              catatan_ketua: catatan,
-              terakhir_diperbarui: todayStr(),
-            }
-          : b
-      )
-    );
-    appendLog(`Status anggaran: ${decision}`, `anggaran: ${budgetId}`);
-  }
-
-  function uploadDocument(payload: {
-    judul: string;
-    kategori: KategoriDokumen;
-    nomor_dokumen: string;
-    ringkasan: string;
-    visibilitas: VisibilitasDokumen;
+  async function createProker(payload: {
+    judul: string; deskripsi: string; tujuan: string; target_peserta: string;
+    id_divisi: string; pic: string; tanggal_mulai: string; tanggal_selesai: string;
+    status: StatusProker; progres: number;
   }) {
-    const created: Dokumen = {
-      id: `dok-${Date.now()}`,
-      ...payload,
-      ukuran_kb: 512,
+    if (!supabase || !isKepengurusan || !currentUser) return false;
+    const id = crypto.randomUUID();
+    const slug = payload.judul.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const { data, error } = await supabase.from("proker").insert({
+      ...payload, id, slug: (slug || "proker") + "-" + id.slice(0, 8),
+      tahap_selesai: Math.round(payload.progres / 20), total_tahap: 5,
       id_periode: selectedPeriodId,
-      tanggal_unggah: todayStr(),
-    };
-    setDocuments((prev) => [created, ...prev]);
-    appendLog(`Unggah dokumen ${created.kategori}`, `dokumen: ${created.judul}`);
-
-    if (isSupabaseConfigured && supabase) {
-      supabase.from("dokumen").insert([{
-        judul: created.judul,
-        kategori: created.kategori,
-        nomor_dokumen: created.nomor_dokumen,
-        ringkasan: created.ringkasan,
-        ukuran_kb: created.ukuran_kb,
-        visibilitas: created.visibilitas,
-        id_periode: created.id_periode,
-      }]).then();
-    }
+      status_izin: canCrudProkerWithoutPermission(currentUser.peran) ? "disetujui" : "menunggu_izin_kabid",
+      aksi_pengajuan: "buat", pengusul_nama: currentUser.nama, pengusul_peran: currentUser.peran,
+    }).select("id").single();
+    if (error || data?.id !== id) return false;
+    loadPortalTables.current?.(["proker"]);
+    return true;
   }
 
-  function deleteDocument(docId: string) {
-    setDocuments((prev) => prev.filter((d) => d.id !== docId));
-    appendLog("Menghapus dokumen", `dokumen: ${docId}`);
-    if (isSupabaseConfigured && supabase) {
-      supabase.from("dokumen").delete().eq("id", docId).then();
+  async function updateProker(id: string, payload: Pick<Proker, "judul" | "deskripsi" | "pic" | "status" | "progres">) {
+    if (!supabase || !currentUser) return false;
+    if (currentUser.peran === "pengurus_divisi") {
+      const { data, error } = await supabase.rpc("himakala_submit_program_change", {
+        program_id: id, operation: "ubah", title: payload.judul, description: payload.deskripsi,
+        person_in_charge: payload.pic, progress_status: payload.status, progress_percent: payload.progres,
+      });
+      if (error || data?.id !== id) return false;
+    } else {
+      const program = prokers.find((entry) => entry.id === id);
+      if (!program) return false;
+      const { data, error } = await supabase.from("proker").update({
+        ...payload, tahap_selesai: Math.round(payload.progres * program.total_tahap / 100),
+        terakhir_diperbarui: todayStr(),
+      }).eq("id", id).select("id").maybeSingle();
+      if (error || data?.id !== id) return false;
     }
+    loadPortalTables.current?.(["proker"]);
+    return true;
   }
 
-  function toggleDocumentVisibility(docId: string) {
-    setDocuments((prev) =>
-      prev.map((d) =>
-        d.id === docId
-          ? {
-              ...d,
-              visibilitas: d.visibilitas === "publik" ? "internal" : "publik",
-            }
-          : d
-      )
-    );
+  async function deleteProker(id: string) {
+    if (!supabase || !currentUser) return false;
+    if (currentUser.peran === "pengurus_divisi") {
+      const { data, error } = await supabase.rpc("himakala_submit_program_change", { program_id: id, operation: "hapus" });
+      if (error || data?.id !== id) return false;
+      loadPortalTables.current?.(["proker"]);
+      return true;
+    }
+    return deleteRow("proker", id, ["proker", "anggaran"]);
   }
 
-  function respondToAspiration(
-    aspirationId: string,
-    status: StatusAspirasi,
-    tanggapan: string
-  ) {
-    setAspirations((prev) =>
-      prev.map((a) =>
-        a.id === aspirationId
-          ? {
-              ...a,
-              status,
-              tanggapan: tanggapan.trim(),
-              tanggal_respon: todayStr(),
-            }
-          : a
-      )
-    );
-    appendLog(`Respon aspirasi (${status})`, `aspirasi: ${aspirationId}`);
-
-    if (isSupabaseConfigured && supabase) {
-      supabase.from("aspirasi").update({
-        status,
-        tanggapan: tanggapan.trim(),
-        tanggal_respon: todayStr(),
-      }).eq("id", aspirationId).then();
-    }
+  async function decideProgram(id: string, approve: boolean) {
+    if (!supabase) return false;
+    const { error } = await supabase.rpc("himakala_decide_program", { program_id: id, approve });
+    if (error) return false;
+    loadPortalTables.current?.(["proker", "anggaran"]);
+    return true;
   }
 
-  function deleteAspiration(aspirationId: string) {
-    setAspirations((prev) => prev.filter((a) => a.id !== aspirationId));
-    appendLog("Menghapus aspirasi", `aspirasi: ${aspirationId}`);
-    if (isSupabaseConfigured && supabase) {
-      supabase.from("aspirasi").delete().eq("id", aspirationId).then();
-    }
+  async function deleteRow(table: PortalTable, id: string, refresh = [table]) {
+    if (!supabase) return false;
+    const { data, error } = await supabase.from(table).delete().eq("id", id).select("id").maybeSingle();
+    if (error || data?.id !== id) return false;
+    loadPortalTables.current?.(refresh);
+    return true;
   }
 
-  function createNewsArticle(payload: {
-    judul: string;
-    ringkasan: string;
-    isi: string;
-    kategori: Berita["kategori"];
-  }) {
-    const slug = payload.judul
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/(^-|-$)/g, "");
-    const created: Berita = {
-      id: `news-${Date.now()}`,
-      slug: `${slug || "berita"}-${Date.now().toString().slice(-3)}`,
-      ...payload,
-      penulis: currentUser?.nama || "Medinfo HIMAKALA",
-      tanggal: todayStr(),
-      status_terbit: true,
-    };
-    setNewsList((prev) => [created, ...prev]);
-    appendLog(`Terbit berita: ${created.judul}`, `berita: ${created.slug}`);
-
-    if (isSupabaseConfigured && supabase) {
-      supabase.from("berita").insert([{
-        slug: created.slug,
-        judul: created.judul,
-        ringkasan: created.ringkasan,
-        isi: created.isi,
-        kategori: created.kategori,
-        penulis: created.penulis,
-      }]).then();
-    }
+  async function upsertBudgetByTreasurer(payload: Pick<Anggaran, "id_proker" | "rencana" | "realisasi" | "keterangan">) {
+    if (!supabase) return false;
+    const existing = budgets.find((budget) => budget.id_proker === payload.id_proker);
+    const fields = { ...payload, status_persetujuan: "disetujui", terakhir_diperbarui: todayStr() };
+    const request = existing
+      ? supabase.from("anggaran").update(fields).eq("id", existing.id)
+      : supabase.from("anggaran").insert(fields);
+    const { data, error } = await request.select("id").maybeSingle();
+    if (error || !data?.id) return false;
+    loadPortalTables.current?.(["anggaran"]);
+    return true;
   }
 
-  function deleteNewsArticle(newsId: string) {
-    setNewsList((prev) => prev.filter((n) => n.id !== newsId));
-    appendLog("Menghapus berita", `berita: ${newsId}`);
-    if (isSupabaseConfigured && supabase) {
-      supabase.from("berita").delete().eq("id", newsId).then();
-    }
+  async function uploadDocument(payload: Pick<Dokumen, "judul" | "kategori" | "nomor_dokumen" | "ringkasan" | "visibilitas">) {
+    if (!supabase) return false;
+    const { data, error } = await supabase.from("dokumen").insert({ ...payload, id_periode: selectedPeriodId })
+      .select("id").single();
+    if (error || !data?.id) return false;
+    loadPortalTables.current?.(["dokumen"]);
+    return true;
   }
 
-  function addMember(payload: {
-    nama: string;
-    jabatan: string;
-    prodi: ProdiLamongan;
-    id_divisi: string;
-  }) {
-    // Hanya Ketua HIMAKALA dan Sekretaris yang dapat menambah pengurus,
-    // dan calon pengurus wajib sudah terdaftar sebagai Anggota Aktif HIMAKALA
-    if (!canManageMembersAndPengurus(currentUser?.peran)) return;
-
-    const activeMember = users.find(
-      (u) =>
-        u.status === "aktif" &&
-        (u.nama.toLowerCase() === payload.nama.trim().toLowerCase() ||
-          u.email.toLowerCase() === payload.nama.trim().toLowerCase() ||
-          u.nrp === payload.nama.trim())
-    );
-    if (!activeMember) return;
-
-    const created: Pengurus = {
-      id: `mem-${Date.now()}`,
-      id_pengguna: activeMember.id,
-      nrp: activeMember.nrp,
-      email: activeMember.email,
-      no_wa: activeMember.no_wa,
-      nama: activeMember.nama,
-      jabatan: payload.jabatan.trim(),
-      prodi: payload.prodi || activeMember.prodi || "Teknik Informatika",
-      id_divisi: payload.id_divisi,
-      status_verifikasi: true,
-      id_periode: selectedPeriodId,
-    };
-    setMembers((prev) => [...prev, created]);
-    appendLog(`Tambah pengurus dari Anggota Aktif: ${created.nama}`, `pengurus: ${created.nama}`);
-
-    if (isSupabaseConfigured && supabase) {
-      supabase.from("pengurus").insert([{
-        nama: created.nama,
-        jabatan: created.jabatan,
-        prodi: created.prodi,
-        id_divisi: created.id_divisi,
-        id_periode: created.id_periode,
-        status_verifikasi: true,
-      }]).then();
-    }
+  async function toggleDocumentVisibility(id: string) {
+    if (!supabase) return false;
+    const document = documents.find((item) => item.id === id);
+    if (!document) return false;
+    const { data, error } = await supabase.from("dokumen")
+      .update({ visibilitas: document.visibilitas === "publik" ? "internal" : "publik" })
+      .eq("id", id).select("id").maybeSingle();
+    if (error || data?.id !== id) return false;
+    loadPortalTables.current?.(["dokumen"]);
+    return true;
   }
 
-  function deleteMember(memberId: string) {
-    if (!canManageMembersAndPengurus(currentUser?.peran)) return;
-    const target = members.find((m) => m.id === memberId);
-    setMembers((prev) => prev.filter((m) => m.id !== memberId));
-    if (target?.id_pengguna) {
-      setUsers((prev) =>
-        prev.map((u) =>
-          u.id === target.id_pengguna
-            ? { ...u, peran: "anggota", id_divisi: null, divisi_slug: undefined }
-            : u
-        )
-      );
-    }
-    appendLog("Memberhentikan pengurus kembali menjadi Anggota Aktif", `pengurus: ${memberId}`);
-    if (isSupabaseConfigured && supabase) {
-      supabase.from("pengurus").delete().eq("id", memberId).then();
-    }
+  async function respondToAspiration(id: string, status: StatusAspirasi, tanggapan: string) {
+    if (!supabase) return false;
+    const { data, error } = await supabase.from("aspirasi").update({
+      status, tanggapan: tanggapan.trim(), tanggal_respon: todayStr(),
+    }).eq("id", id).select("id").maybeSingle();
+    if (error || data?.id !== id) return false;
+    loadPortalTables.current?.(["aspirasi"]);
+    return true;
+  }
+
+  async function createNewsArticle(payload: Pick<Berita, "judul" | "ringkasan" | "isi" | "kategori">) {
+    if (!supabase || !currentUser) return false;
+    const slug = payload.judul.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const { data, error } = await supabase.from("berita").insert({
+      ...payload, slug: (slug || "berita") + "-" + crypto.randomUUID().slice(0, 8),
+      penulis: currentUser.nama, status_terbit: true,
+    }).select("id").single();
+    if (error || !data?.id) return false;
+    loadPortalTables.current?.(["berita"]);
+    return true;
+  }
+
+  async function deleteMember(memberId: string) {
+    if (!supabase || !canManageMembersAndPengurus(currentUser?.peran)) return false;
+    const { error } = await supabase.rpc("himakala_remove_officer", { officer_id: memberId });
+    if (error) return false;
+    loadPortalTables.current?.(["pengguna", "pengurus"]);
+    return true;
   }
 
   return (
@@ -1707,12 +729,13 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
         divisions,
         members,
         prokers,
+        publishedProkers,
         budgets,
         documents,
         newsList,
         gallery,
         aspirations,
-        registrations,
+        registrationCounts,
         users,
         activityLogs,
         uiState,
@@ -1727,31 +750,25 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
         registerMemberAccount,
         appointMemberAsPengurus,
         toggleMemberActiveStatus,
-        loginAsUser,
-        loginCustom,
         logout,
-        resetAllDynamicData,
-        createUserAccount,
         deleteUserAccount,
         submitAspiration,
+        trackAspiration,
         registerForProker,
         createProker,
         updateProker,
-        updateProkerProgress,
         deleteProker,
-        approveProkerPermission,
-        rejectProkerPermission,
+        approveProkerPermission: (id) => decideProgram(id, true),
+        rejectProkerPermission: (id) => decideProgram(id, false),
         upsertBudgetByTreasurer,
-        deleteBudget,
-        decideBudgetByChairman,
+        deleteBudget: (id) => deleteRow("anggaran", id),
         uploadDocument,
-        deleteDocument,
+        deleteDocument: (id) => deleteRow("dokumen", id),
         toggleDocumentVisibility,
         respondToAspiration,
-        deleteAspiration,
+        deleteAspiration: (id) => deleteRow("aspirasi", id),
         createNewsArticle,
-        deleteNewsArticle,
-        addMember,
+        deleteNewsArticle: (id) => deleteRow("berita", id),
         deleteMember,
       }}
     >

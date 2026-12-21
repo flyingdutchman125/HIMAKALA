@@ -25,7 +25,7 @@ function downloadSummary(doc: Dokumen) {
 }
 
 export function TransparencyPage() {
-  const { activePeriod, prokers, budgets, documents, currentUser, dataView } = useHimakalaStore();
+  const { activePeriod, publishedProkers, budgets, documents, currentUser, dataView } = useHimakalaStore();
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedDocCategory, setSelectedDocCategory] = useState("all");
@@ -33,7 +33,7 @@ export function TransparencyPage() {
   const dialogTrigger = useRef<HTMLButtonElement | null>(null);
   const documentDialog = useRef<HTMLDialogElement>(null);
 
-  const periodProkers = prokers.filter((program) => program.id_periode === activePeriod.id);
+  const periodProkers = publishedProkers.filter((program) => program.id_periode === activePeriod.id);
   const visibleBudgets = budgets.filter((budget) => (
     periodProkers.some((program) => program.id === budget.id_proker) &&
     (currentUser ? true : budget.status_persetujuan === "disetujui")
@@ -42,7 +42,7 @@ export function TransparencyPage() {
   const approvedBudgets = visibleBudgets.filter((budget) => budget.status_persetujuan === "disetujui");
   const totalRencana = approvedBudgets.reduce((sum, budget) => sum + budget.rencana, 0);
   const totalRealisasi = approvedBudgets.reduce((sum, budget) => sum + budget.realisasi, 0);
-  const budgetView = dataView("periode", "proker", "anggaran");
+  const budgetView = dataView("periode", "published_proker", "anggaran");
   const totals = [
     { label: "Rencana kas", amount: totalRencana, icon: Calculator, tone: "amber" },
     { label: "Realisasi terpakai", amount: totalRealisasi, icon: ChartNoAxesCombined, tone: "sky" },

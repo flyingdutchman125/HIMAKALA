@@ -74,7 +74,7 @@ function resetCard(event: PointerEvent<HTMLAnchorElement>) {
 }
 
 export function HomePage({ onRegister }: { onRegister: () => void }) {
-  const { activePeriod, currentUser, divisions, prokers, dataView, isKepengurusan } =
+  const { activePeriod, currentUser, divisions, publishedProkers, dataView, isKepengurusan } =
     useHimakalaStore();
   const navigate = useNavigate();
   const { homeRef, currentChapter, motionPaused, setMotionPaused } = useHomeJourney(!currentUser);
@@ -118,7 +118,7 @@ export function HomePage({ onRegister }: { onRegister: () => void }) {
     ambientRef.current?.style.setProperty("--pointer-y", `${y * 30}px`);
   }
 
-  const publishedPrograms = prokers
+  const publishedPrograms = publishedProkers
     .filter((program) => program.id_periode === activePeriod.id && program.status_izin === "disetujui")
     .sort((first, second) => first.tanggal_mulai.localeCompare(second.tanggal_mulai));
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Jakarta" });
@@ -245,7 +245,7 @@ export function HomePage({ onRegister }: { onRegister: () => void }) {
             </Link>
           </div>
           <DataStateView
-            {...dataView("periode", "proker")}
+            {...dataView("periode", "published_proker")}
             isEmpty={upcomingPrograms.length === 0}
             emptyTitle="Belum ada agenda mendatang"
             emptyDescription="Agenda akan muncul setelah program kerja dipublikasikan."

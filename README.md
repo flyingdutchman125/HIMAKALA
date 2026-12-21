@@ -120,21 +120,12 @@ Ikuti 4 langkah terstruktur berikut untuk menyiapkan lingkungan pengembangan lok
 - Proyek aktif di **Supabase** (PostgreSQL terkelola)
 - Git untuk kontrol versi
 
-### 2. Setup Database Supabase (`backend/`)
-Untuk proyek Supabase baru, Anda cukup menjalankan satu berkas SQL gabungan:
-1. Buka dashboard proyek Supabase Anda.
-2. Masuk ke menu **SQL Editor** pada navigasi kiri.
-3. Buka berkas [backend/database/FULL_SETUP_HIMAKALA.sql](./backend/database/FULL_SETUP_HIMAKALA.sql), salin seluruh isinya, lalu tempel ke SQL Editor Supabase.
-4. Klik **Run** untuk mengeksekusi skrip.
-5. Skrip ini secara otomatis membuat:
-   - 8 tipe ENUM database (`peran_pengguna`, `status_proker`, `status_izin_proker`, dll.).
-   - 12 tabel utama beserta relasi antar-tabel dan *foreign key*.
-   - 6 divisi resmi HIMAKALA dan periode kepengurusan aktif.
-   - Aturan keamanan Row Level Security (RLS).
-   - Akun awal pengurus dan anggota di tabel `public.pengguna`.
+### 2. Setup Database dan Auth Supabase
 
-> [!TIP]
-> Jika database Anda sudah berjalan dan hanya membutuhkan pembaruan skema registrasi (NRP, No. WA, Email Kampus PENS, serta syarat pengurus anggota aktif), jalankan berkas migrasi [backend/database/03_update_registrasi_anggota_dan_pengurus.sql](./backend/database/03_update_registrasi_anggota_dan_pengurus.sql).
+1. Untuk proyek baru, jalankan [skema dasar](./backend/database/FULL_SETUP_HIMAKALA.sql) di SQL Editor, lalu jalankan [migrasi Supabase Auth dan RLS](./backend/database/04_supabase_auth_rls.sql).
+2. Untuk proyek yang sudah memiliki data, gunakan migrasi 04 saja. Siapkan akun Auth dan rencana penautan akun lama sebelum pergantian versi.
+3. Jalankan `supabase functions deploy member-auth --project-ref <project-ref> --no-verify-jwt` dari folder proyek. Login NRP tersedia melalui fungsi ini. Penambahan anggota memverifikasi sesi dan peran pengurus di dalam fungsi.
+4. Aktifkan konfirmasi email di Supabase Auth dan atur Site URL serta URL redirect aplikasi. Gunakan [panduan penautan akun](./backend/README.md) untuk menyiapkan Ketua HIMAKALA pertama.
 
 ### 3. Konfigurasi Environment Variable (`frontend/.env`)
 Salin berkas template lingkungan ke direktori `frontend/`:
@@ -186,21 +177,9 @@ Autentikasi menggunakan kredensial **Email / NRP** dan **Password** tanpa dropdo
 
 ## 🔑 Akun Awal untuk Pengujian Kolaborator
 
-Setelah menjalankan skrip SQL [FULL_SETUP_HIMAKALA.sql](./backend/database/FULL_SETUP_HIMAKALA.sql), seluruh akun contoh berikut siap digunakan dengan kata sandi bawaan **`himakala123`**:
+Setup baru membuat periode dan divisi tanpa akun atau password contoh. Buat akun di Supabase Auth dan tautkan profil dengan UUID Auth sesuai [panduan backend](./backend/README.md). Registrasi mandiri menghasilkan peran anggota. Pelacakan publik hanya menerima kode panjang yang diterbitkan setelah migrasi 04.
 
-| Jabatan / Peran | Identitas Login (Email / NRP) | Peran Database | Hak Istimewa |
-| :--- | :--- | :--- | :--- |
-| **Ketua HIMAKALA** | `ketua@himakala.ac.id` / `3124500001` | `ketua_himakala` | Full CRUD 6 Divisi, Manajemen Anggota & Pengurus |
-| **Sekretaris BPH** | `sekretaris@himakala.ac.id` / `3124500002` | `sekretaris` | Kelola Dokumen & SK, Manajemen Anggota & Pengurus |
-| **Bendahara BPH** | `bendahara@himakala.ac.id` / `3124500003` | `bendahara` | Kelola Kas & Anggaran, Validasi Laporan Keuangan |
-| **Ketua Divisi Luar Negeri** | `kabid.ln@himakala.ac.id` / `3124500004` | `ketua_divisi` | CRUD Proker Luar Negeri & Persetujuan Izin Divisi |
-| **Pengurus Divisi Luar Negeri** | `pengurus.ln@himakala.ac.id` / `3124500005` | `pengurus_divisi` | Pengajuan Proker Luar Negeri (menunggu izin kabid) |
-| **Ketua Divisi RSTEK** | `kabid.rstek@himakala.ac.id` / `3124500012` | `ketua_divisi` | CRUD Proker RSTEK & Persetujuan Izin Divisi |
-| **Pengurus Divisi RSTEK** | `pengurus.rstek@himakala.ac.id` / `3124500013` | `pengurus_divisi` | Pengajuan Proker RSTEK (menunggu izin kabid) |
-| **Anggota Aktif Biasa** | `anggota@it.student.pens.ac.id` / `3124500099` | `anggota` | Akses Baca Publik, Kirim Aspirasi, Bebas Izin CRUD |
-
-> [!NOTE]
-> Anda juga dapat mencoba alur **Registrasi Mandiri** langsung di antarmuka web menggunakan email mahasiswa PENS Anda sendiri (contoh: `mozakiibrahim@it.student.pens.ac.id`) tanpa khawatir bentrok data akun bawaan di atas.
+Jika menjalankan frontend melalui Docker, gunakan `docker compose --env-file frontend/.env up --build`. Buka `http://127.0.0.1:8080`. Container ini melayani frontend dan memakai proyek Supabase yang dikonfigurasi melalui `.env`.
 
 ---
 
@@ -237,9 +216,8 @@ HIMAKALA/
     ├── README.md                               # Panduan manajemen basis data Supabase
     ├── .env.example                            # Templat variabel lingkungan backend
     ├── database/
-    │   ├── FULL_SETUP_HIMAKALA.sql             # Skrip SQL lengkap sekali jalan untuk Supabase
-    │   ├── 02_update_auth_pengguna.sql         # Patch tabel pengguna & enum peran
-    │   ├── 03_update_registrasi_anggota...sql  # Patch registrasi mandiri & validasi pengurus aktif
+    │   ├── FULL_SETUP_HIMAKALA.sql             # Skema dasar dan seed periode/divisi
+    │   ├── 04_supabase_auth_rls.sql              # Migrasi Auth, RLS, serta RPC yang dipakai portal
     │   ├── migrations/                         # Berkas migrasi DDL terstruktur (enums, tables, triggers)
     │   ├── policies/0001_rls_policies.sql      # Kebijakan Row Level Security (RLS) PostgreSQL
     │   └── seed/01_seed_initial_data.sql       # Data awal 6 divisi & periode resmi
