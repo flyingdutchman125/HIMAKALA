@@ -490,10 +490,27 @@
     min-height: clamp(270px, 78vw, 540px);
   }
 
-  .home-experience .home-hero-image { inset-inline: -0.75rem; }
+  .home-experience .home-hero-art {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .home-experience .home-hero-image {
+    position: relative;
+    inset: auto;
+    margin-inline: -0.75rem;
+  }
+
   .home-experience .home-hero-image img { mask-image: radial-gradient(ellipse at center, #000 50%, transparent 85%); }
   .home-experience .home-hero-image .campus-model-hint { right: 0.75rem; }
-  .home-experience .home-hero-art .campus-caption { inset-inline: 0; max-width: none; width: auto; }
+  .home-experience .home-hero-art .campus-caption {
+    position: static;
+    width: auto;
+    max-width: none;
+    flex-wrap: wrap;
+  }
+
+  .home-experience .campus-caption-label { flex: 1 0 min-content; }
 
   .home-explore .home-section-heading {
     grid-template-columns: 1fr;
@@ -511,8 +528,6 @@
   .home-journey nav { gap: 0.55rem; }
   .home-journey nav a { font-size: 0.73rem; }
   .home-journey nav a span { display: none; }
-  .home-experience .home-hero-art .campus-caption { flex-wrap: nowrap; }
-  .home-experience .campus-controls button { min-width: 31px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

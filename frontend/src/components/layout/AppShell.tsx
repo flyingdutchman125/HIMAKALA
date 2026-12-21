@@ -3,6 +3,7 @@ import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowUpRight,
   CheckSquare,
+  ChevronDown,
   FileText,
   FolderKanban,
   Menu,
@@ -63,9 +64,11 @@ export function AppShell({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const navigationRef = useRef<HTMLElement>(null);
+  const adminMenuButtonRef = useRef<HTMLButtonElement>(null);
   const routePath = location.pathname + location.search;
   const previousRoute = useRef(routePath);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [adminMenuOpen, setAdminMenuOpen] = useState(false);
   const [authTab, setAuthTab] = useState<"login" | "register">("login");
 
   // State Login
@@ -93,6 +96,7 @@ export function AppShell({
     if (previousRoute.current === routePath) return;
     previousRoute.current = routePath;
     setMenuOpen(false);
+    setAdminMenuOpen(false);
     mainRef.current?.focus({ preventScroll: true });
   }, [routePath]);
 
@@ -235,6 +239,14 @@ export function AppShell({
   }
 
   const divisionMenus = getDivisionMenus();
+  const activeAdminMenu = divisionMenus.find(({ to }) => to === routePath ||
+    (routePath === "/admin" && to === "/admin?tab=proker"));
+  const ActiveAdminIcon = activeAdminMenu?.icon ?? Menu;
+
+  function closeAdminMenu() {
+    setAdminMenuOpen(false);
+    adminMenuButtonRef.current?.focus();
+  }
 
   async function handleLoginSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -368,24 +380,53 @@ export function AppShell({
       </header>
 
       {isAdminPage && divisionMenus.length > 0 && (
-        <nav aria-label="Menu kepengurusan" className="portal-admin-nav">
-          <div className="portal-container portal-admin-menu">
-            {divisionMenus.map(({ to, label, icon: Icon, badge }) => {
-              const active = to === location.pathname + location.search ||
-                (location.pathname === "/admin" && !location.search && to === "/admin?tab=proker");
-              return (
-                <Link
-                  key={to}
-                  to={to}
-                  aria-current={active ? "page" : undefined}
-                  className="portal-admin-menu-link"
-                >
-                  <Icon className="h-4 w-4" aria-hidden="true" />
-                  {label}
-                  {!!badge && <span className="portal-admin-menu-count">{badge}</span>}
-                </Link>
-              );
-            })}
+        <nav
+          aria-label="Menu kepengurusan"
+          className="portal-admin-nav"
+          data-collapsible={divisionMenus.length > 1}
+          data-expanded={adminMenuOpen}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && adminMenuOpen && adminMenuButtonRef.current?.getClientRects().length) {
+              closeAdminMenu();
+            }
+          }}
+        >
+          {divisionMenus.length > 1 && (
+            <div className="portal-container portal-admin-menu-summary">
+              <button
+                type="button"
+                ref={adminMenuButtonRef}
+                className="portal-admin-menu-link portal-admin-menu-toggle"
+                aria-expanded={adminMenuOpen}
+                aria-controls="admin-navigation-links"
+                aria-label={activeAdminMenu ? `Menu kepengurusan: ${activeAdminMenu.label}` : undefined}
+                onClick={() => setAdminMenuOpen(!adminMenuOpen)}
+              >
+                <ActiveAdminIcon className="h-4 w-4" aria-hidden="true" />
+                {activeAdminMenu?.label ?? "Menu kepengurusan"}
+                {!!activeAdminMenu?.badge && <span className="portal-admin-menu-count" aria-hidden="true">{activeAdminMenu.badge}</span>}
+                <ChevronDown className="portal-admin-menu-chevron h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+          <div id="admin-navigation-links" className="portal-container portal-admin-menu">
+            {divisionMenus.map(({ to, label, icon: Icon, badge }) => (
+              <Link
+                key={to}
+                to={to}
+                aria-current={to === activeAdminMenu?.to ? "page" : undefined}
+                className="portal-admin-menu-link"
+                onClick={() => {
+                  if (to === routePath && adminMenuOpen && adminMenuButtonRef.current?.getClientRects().length) {
+                    closeAdminMenu();
+                  }
+                }}
+              >
+                <Icon className="h-4 w-4" aria-hidden="true" />
+                {label}
+                {!!badge && <span className="portal-admin-menu-count">{badge}</span>}
+              </Link>
+            ))}
           </div>
         </nav>
       )}

@@ -37,6 +37,10 @@ Kode tiket pendek sebelum migrasi tetap tersedia bagi pengurus di daftar aspiras
 
 Verifikasi dengan [tes SQL di database terisolasi](./tests/README.md) sebelum menghubungkan frontend ke staging.
 
+## Seeder lokal
+
+[Seeder demo](./database/seed/README.md) menyediakan akun yang benar-benar bisa login di Auth lokal, proker, antrean izin, dan contoh data modul untuk pengujian.
+
 ## Struktur Enum `peran_pengguna` & 6 Divisi
 
 1. **Enam Divisi Resmi (`public.divisi`)**:

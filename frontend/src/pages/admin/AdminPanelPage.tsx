@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Check, Edit3, LockKeyhole, Plus, ShieldCheck, Trash2, X } from "lucide-react";
 import { useConfirmedSubmission } from "@/hooks/use-confirmed-submission";
@@ -165,6 +165,7 @@ export function AdminPanelPage() {
   const [memError, setMemError] = useState("");
 
   // State CRUD Proker
+  const prokerTitleRef = useRef<HTMLInputElement>(null);
   const [editingProkerId, setEditingProkerId] = useState<string | null>(null);
   const [prokerJudul, setProkerJudul] = useState("");
   const [prokerDivisi, setProkerDivisi] = useState("div-bph");
@@ -336,6 +337,9 @@ export function AdminPanelPage() {
 
   const visibleProkers = filterProkerList(manageableProkers, divisions, prokerFilters);
   const visibleApprovals = filterProkerList(pendingApprovals, divisions, approvalFilters);
+  const activeCandidates = users.filter((user) => user.status === "aktif");
+  const candidateId = selectedCandidateId || activeCandidates[0]?.id || "";
+  const candidate = activeCandidates.find((user) => user.id === candidateId);
 
   function startEditProker(p: Proker) {
     setEditingProkerId(p.id);
@@ -345,6 +349,8 @@ export function AdminPanelPage() {
     setProkerDeskripsi(p.deskripsi);
     setProkerStatus(p.status);
     setProkerProgres(p.progres);
+    prokerTitleRef.current?.focus({ preventScroll: true });
+    prokerTitleRef.current?.scrollIntoView({ block: "center", behavior: "instant" });
   }
 
   function resetProkerForm() {
@@ -494,6 +500,7 @@ export function AdminPanelPage() {
               </label>
               <input
                 id="proker-judul"
+                ref={prokerTitleRef}
                 type="text"
                 required
                 value={prokerJudul}
@@ -1095,10 +1102,6 @@ export function AdminPanelPage() {
                 onSubmit={async (e) => {
                   e.preventDefault();
                   setMemError("");
-                  const candidateId =
-                    selectedCandidateId ||
-                    users.find((u) => u.status === "aktif")?.id ||
-                    "";
                   if (!candidateId) {
                     setMemError(
                       "Pilih calon pengurus dari daftar Anggota Aktif HIMAKALA terlebih dahulu."
@@ -1146,11 +1149,8 @@ export function AdminPanelPage() {
                   </label>
                   <select
                     id="mem-kandidat"
-                    value={
-                      selectedCandidateId ||
-                      users.find((u) => u.status === "aktif")?.id ||
-                      ""
-                    }
+                    value={candidateId}
+                    aria-describedby={candidate ? "mem-kandidat-detail" : undefined}
                     onChange={(e) => {
                       const uid = e.target.value;
                       setSelectedCandidateId(uid);
@@ -1159,15 +1159,17 @@ export function AdminPanelPage() {
                     }}
                     className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-1.5 text-xs font-bold text-[#0B1938] ink-border"
                   >
-                    {users
-                      .filter((u) => u.status === "aktif")
-                      .map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.nama} ({u.nrp ? `NRP ${u.nrp} • ` : ""}
-                          {u.email})
-                        </option>
-                      ))}
+                    {activeCandidates.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.nrp ? `${u.nrp} • ${u.nama}` : `${u.nama} • ${u.email}`}
+                      </option>
+                    ))}
                   </select>
+                  {candidate && (
+                    <p id="mem-kandidat-detail" className="mt-1 text-xs text-[#3B4E73] [overflow-wrap:anywhere]">
+                      {candidate.nama} • NRP {candidate.nrp || "-"} • {candidate.email}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -1494,14 +1496,14 @@ export function AdminPanelPage() {
                 key={asp.id}
                 className="rounded-2xl bg-[#F5F8FC] p-4 ink-border"
               >
-                <div className="flex items-center justify-between">
-                  <span className="font-display text-sm font-bold text-[#0B1938]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 font-display text-sm font-bold text-[#0B1938] [overflow-wrap:anywhere]">
                     {asp.nomor_pelacakan} ({asp.kategori})
                   </span>
                   <button
                     type="button"
                     onClick={() => deleteAspiration(asp.id)}
-                    className="text-xs font-bold text-[#026E9C] underline"
+                    className="shrink-0 text-xs font-bold text-[#026E9C] underline max-md:min-h-[44px] max-md:min-w-[44px]"
                   >
                     Hapus
                   </button>
@@ -1743,7 +1745,7 @@ export function AdminPanelPage() {
                     key={u.id}
                     className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#F5F8FC] p-3.5 ink-border"
                   >
-                    <div>
+                    <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span
                           className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ink-border ${
@@ -1760,7 +1762,7 @@ export function AdminPanelPage() {
                           {getRoleLabel(u.peran)}
                         </span>
                       </div>
-                      <p className="mt-1 font-display text-sm font-bold text-[#0B1938]">
+                      <p className="mt-1 font-display text-sm font-bold text-[#0B1938] [overflow-wrap:anywhere]">
                         {u.nama} ({u.email})
                       </p>
                       <p className="text-xs text-[#3B4E73]">
