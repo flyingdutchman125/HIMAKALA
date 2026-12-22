@@ -24,7 +24,7 @@ function downloadSummary(doc: Dokumen) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function TransparencyPage() {
+export function TransparencyPage({ onLogin }: { onLogin?: () => void }) {
   const { activePeriod, publishedProkers, budgets, documents, currentUser, dataView } = useHimakalaStore();
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -51,9 +51,10 @@ export function TransparencyPage() {
 
   const query = searchQuery.trim().toLowerCase();
   const hasFilters = Boolean(query) || selectedDocCategory !== "all";
+  // Dokumen resmi hanya untuk anggota HIMAKALA yang sudah masuk.
   const visibleDocuments = documents.filter((doc) => (
+    Boolean(currentUser) &&
     doc.id_periode === activePeriod.id &&
-    (currentUser || doc.visibilitas === "publik") &&
     (selectedDocCategory === "all" || doc.kategori === selectedDocCategory) &&
     (!query || doc.judul.toLowerCase().includes(query))
   ));
@@ -65,6 +66,39 @@ export function TransparencyPage() {
     if (selectedDoc && !dialog.open) dialog.showModal();
     if (!selectedDoc && dialog.open) dialog.close();
   }, [selectedDoc]);
+
+  if (!currentUser) {
+    return (
+      <div className="pixel-page pixel-page-transparency space-y-7">
+        <PixelIntro
+          title="Transparansi kas & dokumen"
+          description="Halaman ini khusus anggota HIMAKALA yang sudah terdaftar dan masuk."
+          image={transparencyArt}
+        />
+        <section
+          aria-labelledby="heading-transparansi-terkunci"
+          className="pixel-panel pixel-arrive mx-auto w-full max-w-xl"
+          data-tone="amber"
+        >
+          <PixelBar icon={Lock}>
+            <h2 id="heading-transparansi-terkunci" className="pixel-panel-title">Khusus anggota HIMAKALA</h2>
+          </PixelBar>
+          <div className="pixel-content text-center">
+            <Lock className="mx-auto h-7 w-7 text-[#0B1938]" aria-hidden="true" />
+            <p className="mt-3 text-sm text-muted">
+              Rincian kas, anggaran, dan dokumen resmi hanya dapat dibuka oleh
+              anggota HIMAKALA yang sudah masuk.
+            </p>
+            {onLogin && (
+              <button type="button" onClick={onLogin} className="pixel-action mt-4">
+                Masuk sebagai anggota
+              </button>
+            )}
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="pixel-page pixel-page-transparency space-y-7">
@@ -162,10 +196,10 @@ export function TransparencyPage() {
               {...dataView("periode", "dokumen")}
               isEmpty={visibleDocuments.length === 0}
               emptyTitle="Belum ada dokumen"
-              emptyDescription="Dokumen yang dipublikasikan akan muncul di sini."
+              emptyDescription="Dokumen resmi yang dibagikan ke anggota akan muncul di sini."
               emptyContent={
                 <p role="status" className="mt-4 text-sm text-muted">
-                  {hasFilters ? "Tidak ada dokumen yang cocok dengan filter." : "Belum ada dokumen yang dipublikasikan."}
+                  {hasFilters ? "Tidak ada dokumen yang cocok dengan filter." : "Belum ada dokumen untuk periode ini."}
                 </p>
               }
             >
@@ -202,7 +236,7 @@ export function TransparencyPage() {
           dialogTrigger.current?.focus({ preventScroll: true });
         }}
         aria-labelledby="modal-doc-title"
-        className="portal-dialog pixel-reading-dialog"
+        className="portal-dialog pixel-reading-dialog max-h-[calc(100dvh-2rem)] overflow-y-auto"
       >
         {selectedDoc && (
           <>

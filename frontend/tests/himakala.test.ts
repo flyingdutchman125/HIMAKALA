@@ -6,12 +6,21 @@ import {
   formatNameFromCampusEmail,
   formatRupiah,
   generateTrackingCode,
+  buildPyramidRows,
   getInitials,
   getRoleLabel,
+  isValidKataUnik,
   isValidNoWa,
   isValidNrp,
   isValidStudentPensEmail,
+  normalizeKataUnik,
+  pengurusJabatanRank,
 } from "../src/lib/utils";
+import {
+  applyMenuConfig,
+  buildMenuRows,
+  isMenuActive,
+} from "../src/lib/menu-config";
 import {
   INITIAL_ASPIRATIONS,
   INITIAL_BUDGETS,
@@ -82,6 +91,50 @@ describe("HIMAKALA Dynamic RBAC & 6 Divisions Verification Suite", () => {
   it("menghasilkan inisial 2 huruf untuk avatar pengurus", () => {
     expect(getInitials("Ketua HIMAKALA")).toBe("KH");
     expect(getInitials("Sekretaris BPH")).toBe("SB");
+  });
+
+  it("menerapkan konfigurasi menu: aktif, label, dan urutan", () => {
+    const items = [
+      { to: "/", label: "Beranda" },
+      { to: "/proker", label: "Program kerja" },
+      { to: "/berita", label: "Berita & galeri" },
+    ];
+    const config = {
+      "publik:proker": { label: "Kegiatan", aktif: false, urutan: 0 },
+      "publik:berita": { label: "Kabar", aktif: true, urutan: 1 },
+    };
+    const hasil = applyMenuConfig(items, config, (item) => {
+      if (item.to === "/") return "publik:beranda";
+      if (item.to === "/proker") return "publik:proker";
+      return "publik:berita";
+    });
+    expect(hasil.map((item) => item.label)).toEqual(["Beranda", "Kabar"]);
+    expect(isMenuActive(config, "publik:proker")).toBe(false);
+    expect(isMenuActive(config, "publik:tanpa-override")).toBe(true);
+    expect(isMenuActive({ "publik:beranda": { label: "X", aktif: false, urutan: 0 } }, "publik:beranda")).toBe(true);
+    expect(buildMenuRows(config).find((row) => row.key === "publik:berita")?.label).toBe("Kabar");
+  });
+
+  it("mengurutkan level pengurus: Ketua, Staff Ahli, lalu Staff Muda", () => {
+    expect(pengurusJabatanRank("Ketua Divisi RSTEK")).toBe(0);
+    expect(pengurusJabatanRank("Wakil Ketua Divisi")).toBe(1);
+    expect(pengurusJabatanRank("Sekretaris BPH")).toBe(2);
+    expect(pengurusJabatanRank("Staff Ahli RSTEK")).toBe(3);
+    expect(pengurusJabatanRank("Staf Ahli Media")).toBe(3);
+    expect(pengurusJabatanRank("Staff Muda PSDM")).toBe(4);
+    expect(pengurusJabatanRank("Anggota")).toBe(5);
+  });
+
+  it("menyusun anggota divisi dalam formasi piramida", () => {
+    expect(buildPyramidRows(["a"])).toEqual([["a"]]);
+    expect(buildPyramidRows(["a", "b", "c"])).toEqual([["a"], ["b", "c"]]);
+    expect(buildPyramidRows(["a", "b", "c", "d", "e", "f"])).toEqual([
+      ["a"],
+      ["b", "c"],
+      ["d", "e", "f"],
+    ]);
+    expect(buildPyramidRows(["a", "b", "c", "d", "e"]).flat()).toHaveLength(5);
+    expect(buildPyramidRows([])).toEqual([]);
   });
 
   it("menghapus identitas pengirim saat aspirasi dikirim dalam mode anonim", () => {
@@ -167,6 +220,15 @@ describe("HIMAKALA Dynamic RBAC & 6 Divisions Verification Suite", () => {
     expect(
       formatNameFromCampusEmail("mozakiibrahim@it.student.pens.ac.id")
     ).toBe("Mozakiibrahim");
+  });
+
+  it("memvalidasi kata unik keamanan untuk registrasi dan lupa password", () => {
+    expect(isValidKataUnik("kucingoren2019")).toBe(true);
+    expect(isValidKataUnik("  Kucing Oren  ")).toBe(true);
+    expect(isValidKataUnik("abc")).toBe(false);
+    expect(isValidKataUnik("12345678")).toBe(false);
+    expect(isValidKataUnik("kata@unik!")).toBe(false);
+    expect(normalizeKataUnik("  Kucing   Oren  ")).toBe("kucing oren");
   });
 
   it("membatasi hak menambah anggota dan mengangkat pengurus HIMAKALA hanya untuk Ketua HIMAKALA dan Sekretaris", () => {

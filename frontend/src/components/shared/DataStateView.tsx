@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -8,7 +8,7 @@ import {
   RefreshCw,
   XCircle,
 } from "lucide-react";
-import { getInitials } from "@/lib/utils";
+import { cn, getInitials } from "@/lib/utils";
 import type {
   StatusAspirasi,
   StatusPersetujuanAnggaran,
@@ -227,22 +227,43 @@ export function AspirationStatusBadge({ status }: { status: StatusAspirasi }) {
 }
 
 /**
- * R-23 & R-18: Menggunakan avatar berbasis inisial dengan batas tegas, bukan foto AI fiktif.
+ * Avatar anggota: memakai foto unggahan pemilik akun bila tersedia, jatuh kembali
+ * ke inisial nama dengan batas tegas saat foto belum ada atau gagal dimuat.
  */
 export function InitialAvatar({
   name,
+  src,
   bg = "bg-[#FAD956]",
+  className,
 }: {
   name: string;
+  src?: string;
   bg?: string;
+  className?: string;
 }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const showImage = Boolean(src && failedSrc !== src);
+
   return (
     <span
       title={name}
       aria-hidden="true"
-      className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold text-[#0B1938] ink-border ${bg}`}
+      className={cn(
+        "inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-bold text-[#0B1938] ink-border",
+        bg,
+        className,
+      )}
     >
-      {getInitials(name)}
+      {showImage ? (
+        <img
+          src={src}
+          alt=""
+          className="h-full w-full object-cover"
+          onError={() => setFailedSrc(src ?? null)}
+        />
+      ) : (
+        getInitials(name)
+      )}
     </span>
   );
 }

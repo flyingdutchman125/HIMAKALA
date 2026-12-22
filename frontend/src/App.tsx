@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import {
   BrowserRouter,
   Navigate,
@@ -7,6 +7,7 @@ import {
   useLocation,
 } from "react-router-dom";
 import { AppShell } from "@/components/layout/AppShell";
+import { MenuRouteGuard } from "@/components/shared/MenuRouteGuard";
 import { HomePage } from "@/pages/public/HomePage";
 import { HimakalaStoreProvider } from "@/services/himakala-store";
 
@@ -24,6 +25,12 @@ const OrganizationPage = lazy(() =>
 );
 const ProkerPage = lazy(() =>
   import("@/pages/public/ProkerPage").then((module) => ({ default: module.ProkerPage }))
+);
+const ProfilePage = lazy(() =>
+  import("@/pages/public/ProfilePage").then((module) => ({ default: module.ProfilePage }))
+);
+const ResetPasswordPage = lazy(() =>
+  import("@/pages/public/ResetPasswordPage").then((module) => ({ default: module.ResetPasswordPage }))
 );
 const TransparencyPage = lazy(() =>
   import("@/pages/public/TransparencyPage").then((module) => ({ default: module.TransparencyPage }))
@@ -46,6 +53,10 @@ function RouteTitleUpdater() {
       document.title = "Berita, Pengumuman & Galeri | HIMAKALA PENS";
     } else if (path.startsWith("/aspirasi")) {
       document.title = "Kirim & Lacak Aspirasi Mahasiswa | HIMAKALA PENS";
+    } else if (path.startsWith("/profil")) {
+      document.title = "Profil Saya | HIMAKALA PENS";
+    } else if (path.startsWith("/reset-password")) {
+      document.title = "Atur Ulang Password | HIMAKALA PENS";
     } else if (path.startsWith("/admin")) {
       document.title = "Panel Admin Pengurus | HIMAKALA PENS";
     } else {
@@ -57,30 +68,36 @@ function RouteTitleUpdater() {
 }
 
 export default function App() {
+  const guard = (menuKey: string, element: ReactNode) => (
+    <MenuRouteGuard menuKey={menuKey}>{element}</MenuRouteGuard>
+  );
+
   return (
     <HimakalaStoreProvider>
       <BrowserRouter>
         <RouteTitleUpdater />
         <AppShell>
-          {(openRegistration) => (
+          {(openRegistration, openLogin) => (
             <Suspense fallback={<p role="status" className="py-8 text-center text-sm font-medium text-muted">Memuat halaman…</p>}>
               <Routes>
                 <Route path="/" element={<HomePage onRegister={openRegistration} />} />
-                <Route path="/proker" element={<ProkerPage />} />
-                <Route path="/proker/:slug" element={<ProkerPage />} />
-                <Route path="/transparansi" element={<TransparencyPage />} />
-                <Route path="/transparansi/keuangan" element={<TransparencyPage />} />
-                <Route path="/transparansi/dokumen" element={<TransparencyPage />} />
-                <Route path="/organisasi" element={<OrganizationPage />} />
-                <Route path="/tentang" element={<OrganizationPage />} />
-                <Route path="/tentang/struktur" element={<OrganizationPage />} />
-                <Route path="/tentang/arsip" element={<OrganizationPage />} />
-                <Route path="/berita" element={<NewsGalleryPage />} />
-                <Route path="/galeri" element={<NewsGalleryPage />} />
-                <Route path="/aspirasi" element={<AspirationPage />} />
-                <Route path="/aspirasi/kirim" element={<AspirationPage />} />
-                <Route path="/aspirasi/lacak" element={<AspirationPage />} />
-                <Route path="/kontak" element={<OrganizationPage />} />
+                <Route path="/proker" element={guard("publik:proker", <ProkerPage />)} />
+                <Route path="/proker/:slug" element={guard("publik:proker", <ProkerPage />)} />
+                <Route path="/transparansi" element={guard("publik:transparansi", <TransparencyPage onLogin={openLogin} />)} />
+                <Route path="/transparansi/keuangan" element={guard("publik:transparansi", <TransparencyPage onLogin={openLogin} />)} />
+                <Route path="/transparansi/dokumen" element={guard("publik:transparansi", <TransparencyPage onLogin={openLogin} />)} />
+                <Route path="/organisasi" element={guard("publik:organisasi", <OrganizationPage />)} />
+                <Route path="/tentang" element={guard("publik:organisasi", <OrganizationPage />)} />
+                <Route path="/tentang/struktur" element={guard("publik:organisasi", <OrganizationPage />)} />
+                <Route path="/tentang/arsip" element={guard("publik:organisasi", <OrganizationPage />)} />
+                <Route path="/berita" element={guard("publik:berita", <NewsGalleryPage />)} />
+                <Route path="/galeri" element={guard("publik:berita", <NewsGalleryPage />)} />
+                <Route path="/aspirasi" element={guard("publik:aspirasi", <AspirationPage />)} />
+                <Route path="/aspirasi/kirim" element={guard("publik:aspirasi", <AspirationPage />)} />
+                <Route path="/aspirasi/lacak" element={guard("publik:aspirasi", <AspirationPage />)} />
+                <Route path="/profil" element={<ProfilePage onLogin={openLogin} />} />
+                <Route path="/reset-password" element={<ResetPasswordPage />} />
+                <Route path="/kontak" element={guard("publik:organisasi", <OrganizationPage />)} />
                 <Route path="/admin" element={<AdminPanelPage />} />
                 <Route path="/admin/*" element={<AdminPanelPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />

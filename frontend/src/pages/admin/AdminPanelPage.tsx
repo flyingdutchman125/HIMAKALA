@@ -5,6 +5,7 @@ import { useConfirmedSubmission } from "@/hooks/use-confirmed-submission";
 import { PixelBar } from "@/components/shared/PixelPanels";
 import { WebAdminPanel } from "@/pages/admin/WebAdminPanel";
 import { canCrudProkerWithoutPermission, formatRupiah, getRoleLabel } from "@/lib/utils";
+import { requestPasswordReset } from "@/services/member-auth";
 import { useHimakalaStore } from "@/services/himakala-store";
 import type {
   Berita,
@@ -111,6 +112,7 @@ export function AdminPanelPage() {
     aspirations,
     members,
     newsList,
+    gallery,
     users,
     divisionStaffCandidates,
     activePeriod,
@@ -137,6 +139,9 @@ export function AdminPanelPage() {
     respondToAspiration,
     deleteAspiration,
     createNewsArticle,
+    uploadGalleryPhoto,
+    removeGalleryPhoto,
+    isMenuActive,
     deleteNewsArticle,
     deleteMember,
   } = useHimakalaStore();
@@ -145,9 +150,15 @@ export function AdminPanelPage() {
   const requestedTab = searchParams.get("tab") as AdminTab | null;
 
   // State Login Biasa (Email & Password)
+  const [loginMode, setLoginMode] = useState<"login" | "forgot">("login");
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
+  const [forgotIdentifier, setForgotIdentifier] = useState("");
+  const [forgotKataUnik, setForgotKataUnik] = useState("");
+  const [forgotError, setForgotError] = useState("");
+  const [forgotNotice, setForgotNotice] = useState("");
+  const [isSendingReset, setIsSendingReset] = useState(false);
 
   // State Tambah Anggota Aktif HIMAKALA (Khusus Ketua & Sekretaris)
   const [usrNama, setUsrNama] = useState("");
@@ -156,6 +167,7 @@ export function AdminPanelPage() {
   const [usrEmail, setUsrEmail] = useState("");
   const [usrPassword, setUsrPassword] = useState("");
   const [usrConfirmPassword, setUsrConfirmPassword] = useState("");
+  const [usrKataUnik, setUsrKataUnik] = useState("");
   const [usrError, setUsrError] = useState("");
   const { saving: isRegisteringMember, save: saveMember } = useConfirmedSubmission();
 
@@ -198,12 +210,34 @@ export function AdminPanelPage() {
   const [newsKategori, setNewsKategori] =
     useState<Berita["kategori"]>("Kegiatan");
   const [newsIsi, setNewsIsi] = useState("");
+  const [newsFoto, setNewsFoto] = useState<File | null>(null);
+  const newsFotoInput = useRef<HTMLInputElement>(null);
 
   // State Respon Aspirasi
   const [aspResponseMap, setAspResponseMap] = useState<Record<string, string>>(
     {}
   );
   const [feedbackBanner, setFeedbackBanner] = useState("");
+
+  async function handleForgotSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (isSendingReset) return;
+    setForgotError("");
+    setForgotNotice("");
+    setIsSendingReset(true);
+    try {
+      const result = await requestPasswordReset(forgotIdentifier, forgotKataUnik);
+      if (!result.ok) {
+        setForgotError(result.error || "Permintaan reset password gagal.");
+        return;
+      }
+      setForgotNotice(
+        "Data akun dan kata unik keamanan cocok. Tautan reset password sudah dikirim ke email akun. Periksa inbox atau folder spam.",
+      );
+    } finally {
+      setIsSendingReset(false);
+    }
+  }
 
   // Jika User Biasa (Anggota HIMAKALA) atau Tamu mengakses /admin -> Tampilkan Form Login Kepengurusan
   if (currentUser?.peran === "admin_web") return <WebAdminPanel />;
@@ -214,14 +248,24 @@ export function AdminPanelPage() {
         <section className="pixel-panel pixel-arrive mx-auto max-w-lg" data-tone="amber">
           <PixelBar icon={LockKeyhole}>Panel pengurus HIMAKALA</PixelBar>
           <div className="pixel-content">
-            <h1 className="pixel-heading">Masuk ke panel pengurus</h1>
+            <h1 className="pixel-heading">
+              {loginMode === "forgot"
+                ? "Lupa password panel pengurus"
+                : "Masuk ke panel pengurus"}
+            </h1>
             <p className="mt-2 text-sm text-muted">
-              Halaman ini khusus Pengurus HIMAKALA. Syarat menjadi Pengurus adalah
-              berstatus <strong>Anggota Aktif HIMAKALA</strong> dan diangkat oleh{" "}
-              <strong>Ketua HIMAKALA</strong> atau <strong>Sekretaris</strong>.
+              {loginMode === "forgot"
+                ? "Masukkan email kampus, email pengurus, atau NRP yang terdaftar beserta kata unik keamanan yang dibuat saat registrasi. Kami akan mengirim tautan untuk membuat password baru ke email akunmu."
+                : (
+                  <>
+                    Halaman ini khusus Pengurus HIMAKALA. Syarat menjadi Pengurus adalah
+                    berstatus <strong>Anggota Aktif HIMAKALA</strong> dan diangkat oleh{" "}
+                    <strong>Ketua HIMAKALA</strong> atau <strong>Sekretaris</strong>.
+                  </>
+                )}
             </p>
 
-            {currentUser && currentUser.peran === "anggota" && (
+            {currentUser && currentUser.peran === "anggota" && loginMode === "login" && (
               <div className="mt-3 rounded-xl bg-[#C8ECFA] p-2.5 text-[11px] font-medium text-[#0B1938]">
                 Anda sedang login sebagai Anggota Biasa ({currentUser.nama} - NRP{" "}
                 {currentUser.nrp || "-"}). Hubungi Ketua atau Sekretaris BPH jika
@@ -229,6 +273,110 @@ export function AdminPanelPage() {
               </div>
             )}
 
+            {loginMode === "forgot" ? (
+              <form
+                onSubmit={handleForgotSubmit}
+                aria-busy={isSendingReset}
+                aria-describedby={forgotError ? "page-forgot-error" : undefined}
+                className="mt-4 space-y-3"
+              >
+                <div>
+                  <label
+                    htmlFor="page-forgot-identifier"
+                    className="block text-xs font-bold text-[#0B1938]"
+                  >
+                    Email Kampus / Email Pengurus / NRP
+                  </label>
+                  <input
+                    id="page-forgot-identifier"
+                    autoComplete="username"
+                    type="text"
+                    required
+                    value={forgotIdentifier}
+                    onChange={(event) => {
+                      setForgotIdentifier(event.target.value);
+                      setForgotError("");
+                      setForgotNotice("");
+                    }}
+                    placeholder="Email atau NRP"
+                    className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-2 text-xs text-[#0B1938] ink-border"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="page-forgot-kata-unik"
+                    className="block text-xs font-bold text-[#0B1938]"
+                  >
+                    Kata Unik Keamanan
+                  </label>
+                  <input
+                    id="page-forgot-kata-unik"
+                    autoComplete="off"
+                    type="text"
+                    required
+                    minLength={6}
+                    maxLength={64}
+                    value={forgotKataUnik}
+                    onChange={(event) => {
+                      setForgotKataUnik(event.target.value);
+                      setForgotError("");
+                      setForgotNotice("");
+                    }}
+                    placeholder="Kata unik yang kamu buat saat registrasi"
+                    className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-2 text-xs text-[#0B1938] ink-border"
+                  />
+                  <p className="mt-1 text-[11px] text-[#3B4E73]">
+                    Wajib diisi agar hanya pemilik akun yang dapat meminta reset
+                    password. Tidak peka huruf besar/kecil.
+                  </p>
+                </div>
+
+                {forgotError && (
+                  <p
+                    id="page-forgot-error"
+                    role="alert"
+                    className="rounded-xl bg-[#FEE2E2] p-2.5 text-xs font-bold text-[#0B1938]"
+                  >
+                    {forgotError}
+                  </p>
+                )}
+
+                {forgotNotice && (
+                  <p
+                    role="status"
+                    className="rounded-xl bg-[#CCF2EA] p-2.5 text-xs font-bold text-[#0B1938]"
+                  >
+                    {forgotNotice}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginMode("login");
+                      setForgotError("");
+                      setForgotNotice("");
+                    }}
+                    className="min-h-[40px] rounded-xl bg-white px-4 py-2 text-xs font-bold text-[#0B1938] ink-border"
+                  >
+                    Kembali ke masuk
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSendingReset}
+                    className="pixel-action"
+                  >
+                    {isSendingReset
+                      ? "Mengirim..."
+                      : forgotNotice
+                        ? "Kirim ulang tautan"
+                        : "Kirim tautan reset"}
+                  </button>
+                </div>
+              </form>
+            ) : (
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -276,6 +424,22 @@ export function AdminPanelPage() {
                   placeholder="••••••••"
                   className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-2 text-xs text-[#0B1938] ink-border"
                 />
+                <div className="mt-1.5 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotIdentifier(loginEmail.trim());
+                      setForgotKataUnik("");
+                      setForgotError("");
+                      setForgotNotice("");
+                      setLoginError("");
+                      setLoginMode("forgot");
+                    }}
+                    className="min-h-[34px] rounded-xl bg-[#FAD956] px-3 py-1.5 text-xs font-bold text-[#0B1938] ink-border hover:bg-[#F2CC44]"
+                  >
+                    Lupa password?
+                  </button>
+                </div>
               </div>
 
               {loginError && (
@@ -294,6 +458,7 @@ export function AdminPanelPage() {
                 Masuk
               </button>
             </form>
+            )}
           </div>
         </section>
       </div>
@@ -321,7 +486,10 @@ export function AdminPanelPage() {
   if (isDivisionChair) allowedTabs.push("pengurus");
   if (isKetuaHima || currentUser.divisi_slug === "medinfo") allowedTabs.push("berita");
   if (isKetuaHima || currentUser.divisi_slug === "dalam-negeri") allowedTabs.push("aspirasi");
-  const activeTab = requestedTab && allowedTabs.includes(requestedTab) ? requestedTab : "proker";
+  const enabledTabs = allowedTabs.filter((tab) => isMenuActive(`admin:${tab}`));
+  const activeTab = requestedTab && enabledTabs.includes(requestedTab)
+    ? requestedTab
+    : enabledTabs[0] ?? "proker";
   const bebasIzinProker = canCrudProkerWithoutPermission(role);
   const lockedDivisiId = isBphFullProker
     ? resolvedProkerDivisi
@@ -1382,13 +1550,15 @@ export function AdminPanelPage() {
                 ringkasan: newsIsi.slice(0, 100),
                 isi: newsIsi,
                 kategori: newsKategori,
-              });
+              }, newsFoto ?? undefined);
               if (!saved) {
                 setFeedbackBanner("Berita belum tersimpan atau perubahan tidak diizinkan.");
                 return;
               }
               setNewsJudul("");
               setNewsIsi("");
+              setNewsFoto(null);
+              if (newsFotoInput.current) newsFotoInput.current.value = "";
               setFeedbackBanner("Berita diterbitkan.");
             }}
             className="ink-card space-y-3 bg-white p-5 lg:col-span-5"
@@ -1449,6 +1619,25 @@ export function AdminPanelPage() {
                 className="mt-1 w-full rounded-xl bg-[#F5F8FC] p-2.5 text-xs text-[#0B1938] ink-border"
               />
             </div>
+            <div>
+              <label
+                htmlFor="news-foto"
+                className="block text-xs font-bold text-[#0B1938]"
+              >
+                Foto Berita (opsional)
+              </label>
+              <input
+                id="news-foto"
+                ref={newsFotoInput}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={(e) => setNewsFoto(e.target.files?.[0] ?? null)}
+                className="mt-1 w-full rounded-xl bg-[#F5F8FC] p-2 text-xs text-[#0B1938] ink-border"
+              />
+              <p className="mt-1 text-[11px] text-[#3B4E73]">
+                JPG, PNG, atau WebP, maksimal 2 MB. Biarkan kosong jika belum ada foto.
+              </p>
+            </div>
             <button
               type="submit"
               className="w-full min-h-[40px] rounded-xl bg-[#026E9C] px-4 py-2 text-xs font-bold text-white ink-border"
@@ -1486,6 +1675,78 @@ export function AdminPanelPage() {
                   >
                     Hapus
                   </button>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="ink-card space-y-2.5 bg-white p-5 lg:col-span-12">
+            <h2 className="font-display text-base font-bold text-[#0B1938]">
+              Foto Galeri Dokumentasi ({gallery.length})
+            </h2>
+            {gallery.length === 0 ? (
+              <p className="rounded-xl bg-[#F5F8FC] p-6 text-center text-xs text-[#3B4E73] ink-border">
+                Belum ada dokumentasi kegiatan.
+              </p>
+            ) : (
+              gallery.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#F5F8FC] p-3.5 ink-border"
+                >
+                  <div className="min-w-0">
+                    <p className="font-display text-sm font-bold text-[#0B1938]">
+                      {item.judul_kegiatan}
+                    </p>
+                    <p className="text-xs text-[#3B4E73]">
+                      {item.divisi_nama} • {item.tanggal}
+                    </p>
+                    {item.foto_url && (
+                      <img
+                        src={item.foto_url}
+                        alt=""
+                        loading="lazy"
+                        className="mt-2 h-16 w-24 rounded-lg object-cover ink-border"
+                      />
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="cursor-pointer rounded-xl bg-white px-2.5 py-1.5 text-xs font-bold text-[#0B1938] ink-border hover:bg-[#FAD956]">
+                      {item.foto_url ? "Ganti foto" : "Unggah foto"}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="sr-only"
+                        onChange={async (event) => {
+                          const file = event.target.files?.[0];
+                          event.target.value = "";
+                          if (!file) return;
+                          const result = await uploadGalleryPhoto(item.id, file);
+                          setFeedbackBanner(
+                            result.ok
+                              ? "Foto kegiatan tersimpan."
+                              : result.error || "Foto gagal diunggah.",
+                          );
+                        }}
+                      />
+                    </label>
+                    {item.foto_url && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const result = await removeGalleryPhoto(item.id);
+                          setFeedbackBanner(
+                            result.ok
+                              ? "Foto kegiatan dihapus."
+                              : result.error || "Foto gagal dihapus.",
+                          );
+                        }}
+                        className="rounded-xl bg-[#FEE2E2] px-2.5 py-1 text-xs font-bold text-[#0B1938] ink-border"
+                      >
+                        Hapus foto
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))
             )}
@@ -1592,6 +1853,7 @@ export function AdminPanelPage() {
                     email: usrEmail,
                     password: usrPassword,
                     confirmPassword: usrConfirmPassword,
+                    kata_unik: usrKataUnik,
                     autoLogin: false,
                   }, registerMemberAccount);
                   if (!result) return;
@@ -1605,6 +1867,7 @@ export function AdminPanelPage() {
                   setUsrEmail("");
                   setUsrPassword("");
                   setUsrConfirmPassword("");
+                  setUsrKataUnik("");
                   setFeedbackBanner("Anggota Aktif HIMAKALA berhasil ditambahkan.");
                 }}
                 aria-busy={isRegisteringMember}
@@ -1692,6 +1955,32 @@ export function AdminPanelPage() {
                       placeholder="Mozaki Ibrahim"
                       className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-1.5 text-xs text-[#0B1938] ink-border"
                     />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="usr-kata-unik"
+                      className="block text-xs font-bold text-[#0B1938]"
+                    >
+                      Kata Unik Keamanan
+                    </label>
+                    <input
+                      id="usr-kata-unik"
+                      type="text"
+                      required
+                      minLength={6}
+                      maxLength={64}
+                      value={usrKataUnik}
+                      onChange={(e) => setUsrKataUnik(e.target.value)}
+                      autoComplete="off"
+                      placeholder="Contoh: kucingoren2019"
+                      className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-1.5 text-xs text-[#0B1938] ink-border"
+                    />
+                    <p className="mt-1 text-[11px] text-[#3B4E73]">
+                      Wajib diingat oleh anggota. Dipakai untuk verifikasi saat
+                      lupa password, minimal 6 karakter, dan tidak boleh sama
+                      dengan password.
+                    </p>
                   </div>
 
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">

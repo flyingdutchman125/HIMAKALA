@@ -84,6 +84,14 @@ export function NewsGalleryPage() {
                 <span>{article.kategori}</span>
                 <time dateTime={article.tanggal}>{formatTanggal(article.tanggal)}</time>
               </PixelBar>
+              {article.foto_url && (
+                <img
+                  src={article.foto_url}
+                  alt=""
+                  loading="lazy"
+                  className="aspect-[16/9] w-full border-b border-[#0B1938] object-cover"
+                />
+              )}
               <div className="pixel-card-body">
                 <h2 className="pixel-panel-title">{article.judul}</h2>
                 {article.ringkasan && <p className="line-clamp-3">{article.ringkasan}</p>}
@@ -112,22 +120,34 @@ export function NewsGalleryPage() {
             emptyDescription="Dokumentasi yang dipublikasikan akan muncul di sini."
             emptyContent={<p className="text-sm text-muted">Dokumentasi yang dipublikasikan akan muncul di sini.</p>}
           >
-            <div className="divide-y divide-ink/15">
+            <div className="pixel-grid">
               {gallery.map((item) => {
                 const program = prokers.find((entry) => entry.id === item.id_proker);
                 return (
-                  <article key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                    <div>
-                      <h3 className="font-bold">{item.judul_kegiatan}</h3>
-                      <p className="text-sm text-muted">
-                        {item.divisi_nama} · <time dateTime={item.tanggal}>{formatTanggal(item.tanggal)}</time>
-                      </p>
-                    </div>
-                    {program && (
-                      <Link to={`/proker/${program.slug}`} className="pixel-action">
-                        Proker <ArrowUpRight size={16} aria-hidden="true" />
-                      </Link>
+                  <article key={item.id} className="pixel-panel pixel-card" data-tone={item.warna_kartu}>
+                    <PixelBar icon={Camera}>
+                      <span>{item.divisi_nama}</span>
+                      <time dateTime={item.tanggal}>{formatTanggal(item.tanggal)}</time>
+                    </PixelBar>
+                    {item.foto_url && (
+                      <img
+                        src={item.foto_url}
+                        alt=""
+                        loading="lazy"
+                        className="aspect-[16/9] w-full border-b border-[#0B1938] object-cover"
+                      />
                     )}
+                    <div className="pixel-card-body">
+                      <h3 className="pixel-panel-title">{item.judul_kegiatan}</h3>
+                      {item.keterangan && <p className="line-clamp-3">{item.keterangan}</p>}
+                      {program && (
+                        <div className="mt-auto flex w-full justify-end pt-2">
+                          <Link to={`/proker/${program.slug}`} className="pixel-action">
+                            Proker <ArrowUpRight size={16} aria-hidden="true" />
+                          </Link>
+                        </div>
+                      )}
+                    </div>
                   </article>
                 );
               })}
@@ -148,6 +168,13 @@ export function NewsGalleryPage() {
         {activeArticle && (
           <>
             <PixelBar icon={Newspaper}>{activeArticle.kategori}</PixelBar>
+            {activeArticle.foto_url && (
+              <img
+                src={activeArticle.foto_url}
+                alt=""
+                className="max-h-72 w-full object-cover"
+              />
+            )}
             <div className="pixel-content">
               <div className="flex items-start justify-between gap-4">
                 <h2 id="modal-news-title" className="pixel-heading">{activeArticle.judul}</h2>

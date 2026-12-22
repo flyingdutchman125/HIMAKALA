@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
+  Activity,
   ArrowUpRight,
   CheckSquare,
   ChevronDown,
@@ -9,18 +10,24 @@ import {
   Menu,
   LogOut,
   History,
+  ListChecks,
+  MailCheck,
   MessageSquarePlus,
   Newspaper,
   ShieldCheck,
   Settings,
+  UserRound,
   Users,
   Wallet,
   X,
 } from "lucide-react";
 import himakalaLogo from "@/assets/himakala-logo.png";
 import pensLogo from "@/assets/pens-logo.png";
+import { InitialAvatar } from "@/components/shared/DataStateView";
 import { useConfirmedSubmission } from "@/hooks/use-confirmed-submission";
-import { cn } from "@/lib/utils";
+import { adminMenuKey, applyMenuConfig } from "@/lib/menu-config";
+import { cn, getRoleLabel } from "@/lib/utils";
+import { requestPasswordReset } from "@/services/member-auth";
 import {
   useHimakalaStore,
   type UIStateSimulation,
@@ -34,18 +41,21 @@ interface NavItem {
 }
 
 const PUBLIC_NAV_ITEMS = [
-  { to: "/", label: "Beranda" },
-  { to: "/organisasi", label: "Organisasi" },
-  { to: "/proker", label: "Program kerja" },
-  { to: "/transparansi", label: "Transparansi" },
-  { to: "/berita", label: "Berita & galeri" },
-  { to: "/aspirasi", label: "Aspirasi" },
+  { to: "/", label: "Beranda", key: "publik:beranda" },
+  { to: "/organisasi", label: "Organisasi", key: "publik:organisasi" },
+  { to: "/proker", label: "Program kerja", key: "publik:proker" },
+  { to: "/transparansi", label: "Transparansi", key: "publik:transparansi" },
+  { to: "/berita", label: "Berita & galeri", key: "publik:berita" },
+  { to: "/aspirasi", label: "Aspirasi", key: "publik:aspirasi" },
 ];
 
 export function AppShell({
   children,
 }: {
-  children: (openRegistration: () => void) => React.ReactNode;
+  children: (
+    openRegistration: () => void,
+    openLogin: () => void
+  ) => React.ReactNode;
 }) {
   const {
     prokers,
@@ -58,6 +68,7 @@ export function AppShell({
     registerMemberAccount,
     logout,
     webSettings,
+    menuConfig,
   } = useHimakalaStore();
   const navigate = useNavigate();
   const location = useLocation();
@@ -68,17 +79,33 @@ export function AppShell({
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const navigationRef = useRef<HTMLElement>(null);
   const adminMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const accountRef = useRef<HTMLDivElement>(null);
+  const accountButtonRef = useRef<HTMLButtonElement>(null);
   const routePath = location.pathname + location.search;
+  const publicNavItems = applyMenuConfig(
+    PUBLIC_NAV_ITEMS,
+    menuConfig,
+    (item) => item.key,
+  ).filter((item) => currentUser || item.to !== "/transparansi");
   const previousRoute = useRef(routePath);
   const [menuOpen, setMenuOpen] = useState(false);
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
-  const [authTab, setAuthTab] = useState<"login" | "register">("login");
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [authTab, setAuthTab] = useState<"login" | "register" | "forgot" | "verify">("login");
+  const [verifyEmail, setVerifyEmail] = useState("");
 
   // State Login
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+
+  // State Lupa Password
+  const [forgotIdentifier, setForgotIdentifier] = useState("");
+  const [forgotKataUnik, setForgotKataUnik] = useState("");
+  const [forgotError, setForgotError] = useState("");
+  const [forgotNotice, setForgotNotice] = useState("");
+  const [isSendingReset, setIsSendingReset] = useState(false);
 
   // State Registrasi Anggota Biasa (NRP, No WA, Email Kampus, Password 2x)
   const [regNama, setRegNama] = useState("");
@@ -87,9 +114,9 @@ export function AppShell({
   const [regEmail, setRegEmail] = useState("");
   const [regPass1, setRegPass1] = useState("");
   const [regPass2, setRegPass2] = useState("");
+  const [regKataUnik, setRegKataUnik] = useState("");
   const [regError, setRegError] = useState("");
   const { saving: isRegistering, save: saveRegistration } = useConfirmedSubmission();
-  const [registrationNotice, setRegistrationNotice] = useState("");
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -100,8 +127,18 @@ export function AppShell({
     previousRoute.current = routePath;
     setMenuOpen(false);
     setAdminMenuOpen(false);
+    setAccountOpen(false);
     mainRef.current?.focus({ preventScroll: true });
   }, [routePath]);
+
+  useEffect(() => {
+    if (!accountOpen) return;
+    function handlePointerDown(event: PointerEvent) {
+      if (!accountRef.current?.contains(event.target as Node)) setAccountOpen(false);
+    }
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, [accountOpen]);
 
   function togglePublicMenu() {
     if (menuOpen) {
@@ -136,6 +173,9 @@ export function AppShell({
   function openAuth(tab: "login" | "register") {
     setAuthTab(isRegistering ? "register" : tab);
     setLoginError("");
+    setForgotError("");
+    setForgotNotice("");
+    setForgotKataUnik("");
     if (!dialogRef.current?.open) dialogRef.current?.showModal();
   }
 
@@ -155,12 +195,18 @@ export function AppShell({
 
   // Menu Kepengurusan berdasarkan Enum `peran_pengguna` & Divisi dari Database
   function getDivisionMenus(): NavItem[] {
+    return applyMenuConfig(baseDivisionMenus(), menuConfig, (item) => adminMenuKey(item.to));
+  }
+
+  function baseDivisionMenus(): NavItem[] {
     if (!currentUser || currentUser.peran === "anggota") return [];
 
     const role = currentUser.peran;
     if (role === "admin_web") {
       return [
         { to: "/admin?tab=pengaturan-web", label: "Pengaturan Web", icon: Settings },
+        { to: "/admin?tab=status-server", label: "Status Server", icon: Activity },
+        { to: "/admin?tab=kelola-menu", label: "Kelola Menu", icon: ListChecks },
         { to: "/admin?tab=angkat-ketua", label: "Angkat Ketua HIMAKALA", icon: Users },
         { to: "/admin?tab=log-web", label: "Log Aktivitas", icon: History },
       ];
@@ -284,11 +330,39 @@ export function AppShell({
     }
   }
 
+  function openForgotPassword() {
+    setForgotIdentifier(loginEmail.trim());
+    setForgotKataUnik("");
+    setForgotError("");
+    setForgotNotice("");
+    setLoginError("");
+    setAuthTab("forgot");
+  }
+
+  async function handleForgotSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (isSendingReset) return;
+    setForgotError("");
+    setForgotNotice("");
+    setIsSendingReset(true);
+    try {
+      const res = await requestPasswordReset(forgotIdentifier, forgotKataUnik);
+      if (!res.ok) {
+        setForgotError(res.error || "Permintaan reset password gagal.");
+        return;
+      }
+      setForgotNotice(
+        "Data akun dan kata unik keamanan cocok. Tautan reset password sudah dikirim ke email akun. Periksa inbox atau folder spam.",
+      );
+    } finally {
+      setIsSendingReset(false);
+    }
+  }
+
   async function handleRegisterSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (isRegistering) return;
     setRegError("");
-    setRegistrationNotice("");
     const result = await saveRegistration({
       nama: regNama,
       nrp: regNrp,
@@ -296,6 +370,7 @@ export function AppShell({
       email: regEmail,
       password: regPass1,
       confirmPassword: regPass2,
+      kata_unik: regKataUnik,
       autoLogin: true,
     }, registerMemberAccount);
 
@@ -305,15 +380,16 @@ export function AppShell({
       return;
     }
 
-    closeAuth();
+    setVerifyEmail(regEmail.trim().toLowerCase());
     setRegNama("");
     setRegNrp("");
     setRegWa("");
     setRegEmail("");
     setRegPass1("");
     setRegPass2("");
-    setRegistrationNotice("Registrasi berhasil. Periksa email kampus untuk mengonfirmasi akun jika diminta.");
-    navigate("/");
+    setRegKataUnik("");
+    setRegError("");
+    setAuthTab("verify");
   }
 
   return (
@@ -346,7 +422,7 @@ export function AppShell({
             aria-label="Navigasi utama"
             className={cn("portal-navigation", menuOpen && "is-open")}
           >
-            {PUBLIC_NAV_ITEMS.map(({ to, label }) => (
+            {publicNavItems.map(({ to, label }) => (
               <NavLink key={to} to={to} end={to === "/"} onClick={() => setMenuOpen(false)}>
                 {label}
               </NavLink>
@@ -360,18 +436,60 @@ export function AppShell({
               </Link>
             )}
             {currentUser ? (
-              <button
-                type="button"
-                aria-label="Keluar dari akun"
-                className="portal-icon-button"
-                onClick={() => {
-                  setRegistrationNotice("");
-                  logout();
-                  if (isAdminPage) navigate("/");
+              <div
+                ref={accountRef}
+                className="portal-account"
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && accountOpen) {
+                    setAccountOpen(false);
+                    accountButtonRef.current?.focus();
+                  }
                 }}
               >
-                <LogOut size={19} aria-hidden="true" />
-              </button>
+                <button
+                  type="button"
+                  ref={accountButtonRef}
+                  aria-label={`Menu akun ${currentUser.nama}`}
+                  aria-expanded={accountOpen}
+                  aria-controls="portal-account-menu"
+                  className="portal-icon-button"
+                  onClick={() => setAccountOpen((open) => !open)}
+                >
+                  <InitialAvatar
+                    name={currentUser.nama}
+                    src={currentUser.foto_url}
+                    className="h-8 w-8 text-[0.7rem]"
+                  />
+                </button>
+                {accountOpen && (
+                  <div id="portal-account-menu" className="portal-account-menu">
+                    <div className="portal-account-summary">
+                      <strong>{currentUser.nama}</strong>
+                      <span>{getRoleLabel(currentUser.peran)}</span>
+                    </div>
+                    <Link
+                      to="/profil"
+                      className="portal-account-item"
+                      onClick={() => setAccountOpen(false)}
+                    >
+                      <UserRound size={16} aria-hidden="true" />
+                      Profil saya
+                    </Link>
+                    <button
+                      type="button"
+                      className="portal-account-item"
+                      onClick={() => {
+                        setAccountOpen(false);
+                        logout();
+                        if (isAdminPage || location.pathname.startsWith("/profil")) navigate("/");
+                      }}
+                    >
+                      <LogOut size={16} aria-hidden="true" />
+                      Keluar
+                    </button>
+                  </div>
+                )}
+              </div>
             ) : (
               <button type="button" className="portal-button portal-button-outline" onClick={() => openAuth("login")}>
                 Masuk <ArrowUpRight size={17} aria-hidden="true" />
@@ -455,15 +573,7 @@ export function AppShell({
             {webSettings.pengumuman}
           </aside>
         )}
-        {registrationNotice && currentUser && (
-          <div role="status" aria-atomic="true" className="portal-container mb-4 mt-4 flex items-center justify-between gap-3 border border-ink bg-pastel-mint p-3 text-sm">
-            <span>{registrationNotice}</span>
-            <button type="button" onClick={() => setRegistrationNotice("")} className="font-semibold underline">
-              Tutup pemberitahuan
-            </button>
-          </div>
-        )}
-        {children(() => openAuth("register"))}
+        {children(() => openAuth("register"), () => openAuth("login"))}
       </main>
 
       <footer className="portal-footer">
@@ -478,7 +588,7 @@ export function AppShell({
             </p>
           </div>
           <nav aria-label="Tautan footer">
-            {PUBLIC_NAV_ITEMS.filter(({ to }) => to !== "/").map(({ to, label }) => (
+            {publicNavItems.filter(({ to }) => to !== "/").map(({ to, label }) => (
               <Link key={to} to={to}>{label}</Link>
             ))}
           </nav>
@@ -514,7 +624,11 @@ export function AppShell({
           >
             {authTab === "login"
               ? "Masuk Portal HIMAKALA"
-              : "Registrasi Anggota HIMAKALA"}
+              : authTab === "register"
+                ? "Registrasi Anggota HIMAKALA"
+                : authTab === "verify"
+                  ? "Verifikasi Email Akun"
+                  : "Lupa Password Portal HIMAKALA"}
           </h2>
           <button
             type="button"
@@ -527,42 +641,207 @@ export function AppShell({
         </div>
 
         {/* Tab Switcher: Login vs Registrasi Anggota */}
-        <div className="mt-3 grid grid-cols-2 gap-2 rounded-2xl bg-white p-1 ink-border">
-          <button
-            type="button"
-            disabled={isRegistering}
-            onClick={() => {
-              setAuthTab("login");
-              setLoginError("");
-            }}
-            className={cn(
-              "min-h-[36px] rounded-xl text-xs font-bold transition-colors",
-              authTab === "login"
-                ? "bg-[#0B1938] text-white"
-                : "text-[#0B1938] hover:bg-[#FAD956]"
-            )}
-          >
-            Masuk
-          </button>
-          <button
-            type="button"
-            disabled={isRegistering}
-            onClick={() => {
-              setAuthTab("register");
-              setRegError("");
-            }}
-            className={cn(
-              "min-h-[36px] rounded-xl text-xs font-bold transition-colors",
-              authTab === "register"
-                ? "bg-[#0B1938] text-white"
-                : "text-[#0B1938] hover:bg-[#FAD956]"
-            )}
-          >
-            Registrasi Anggota
-          </button>
-        </div>
+        {(authTab === "login" || authTab === "register") && (
+          <div className="mt-3 grid grid-cols-2 gap-2 rounded-2xl bg-white p-1 ink-border">
+            <button
+              type="button"
+              disabled={isRegistering}
+              onClick={() => {
+                setAuthTab("login");
+                setLoginError("");
+                setForgotError("");
+                setForgotNotice("");
+              }}
+              className={cn(
+                "min-h-[36px] rounded-xl text-xs font-bold transition-colors",
+                authTab === "login"
+                  ? "bg-[#0B1938] text-white"
+                  : "text-[#0B1938] hover:bg-[#FAD956]"
+              )}
+            >
+              Masuk
+            </button>
+            <button
+              type="button"
+              disabled={isRegistering}
+              onClick={() => {
+                setAuthTab("register");
+                setRegError("");
+              }}
+              className={cn(
+                "min-h-[36px] rounded-xl text-xs font-bold transition-colors",
+                authTab === "register"
+                  ? "bg-[#0B1938] text-white"
+                  : "text-[#0B1938] hover:bg-[#FAD956]"
+              )}
+            >
+              Registrasi Anggota
+            </button>
+          </div>
+        )}
 
-        {authTab === "login" ? (
+        {authTab === "verify" ? (
+          <>
+            <div className="mt-4 flex items-start gap-3 rounded-2xl bg-[#CCF2EA] p-3.5 ink-border">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white ink-border">
+                <MailCheck className="h-4 w-4 text-[#0B1938]" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-[#0B1938]">
+                  Registrasi berhasil. Silakan verifikasi akun dulu.
+                </p>
+                <p className="mt-1 text-xs text-[#3B4E73] [overflow-wrap:anywhere]">
+                  Tautan verifikasi dikirim ke{" "}
+                  <strong className="text-[#0B1938]">
+                    {verifyEmail || "email kampusmu"}
+                  </strong>
+                  . Buka email tersebut dan klik tautan verifikasi sebelum masuk.
+                </p>
+              </div>
+            </div>
+
+            <p className="mt-3 text-xs text-[#3B4E73]">
+              Belum menerima emailnya? Periksa folder spam atau promosi, lalu
+              coba masuk lagi. Kalau tetap tidak ada, hubungi Ketua atau
+              Sekretaris HIMAKALA.
+            </p>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+              <a
+                href="https://mail.student.pens.ac.id/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#FAD956] px-4 py-2 text-xs font-bold text-[#0B1938] ink-border hover:bg-[#F2CC44]"
+              >
+                Buka Email Kampus
+                <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthTab("login");
+                  setLoginEmail(verifyEmail);
+                  setLoginPassword("");
+                  setLoginError("");
+                }}
+                className="min-h-[40px] rounded-xl bg-[#026E9C] px-5 py-2 text-xs font-bold text-white ink-border hover:bg-[#01587E]"
+              >
+                Sudah verifikasi, masuk
+              </button>
+            </div>
+          </>
+        ) : authTab === "forgot" ? (
+          <>
+            <p className="mt-2.5 text-xs text-[#3B4E73]">
+              Masukkan email kampus atau NRP yang terdaftar beserta kata unik
+              keamanan yang kamu buat saat registrasi. Kami akan mengirim tautan
+              untuk membuat password baru ke email akunmu.
+            </p>
+
+            <form
+              onSubmit={handleForgotSubmit}
+              aria-busy={isSendingReset}
+              aria-describedby={forgotError ? "portal-forgot-error" : undefined}
+              className="mt-4 space-y-3.5"
+            >
+              <div>
+                <label
+                  htmlFor="modal-forgot-identifier"
+                  className="block text-xs font-bold text-[#0B1938]"
+                >
+                  Email Kampus / NRP
+                </label>
+                <input
+                  id="modal-forgot-identifier"
+                  type="text"
+                  required
+                  value={forgotIdentifier}
+                  onChange={(e) => {
+                    setForgotIdentifier(e.target.value);
+                    setForgotError("");
+                    setForgotNotice("");
+                  }}
+                  autoComplete="username"
+                  placeholder="Email kampus atau NRP"
+                  className="mt-1 w-full min-h-[42px] rounded-xl bg-white px-3.5 py-2 text-xs text-[#0B1938] ink-border"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="modal-forgot-kata-unik"
+                  className="block text-xs font-bold text-[#0B1938]"
+                >
+                  Kata Unik Keamanan
+                </label>
+                <input
+                  id="modal-forgot-kata-unik"
+                  type="text"
+                  required
+                  minLength={6}
+                  maxLength={64}
+                  value={forgotKataUnik}
+                  onChange={(e) => {
+                    setForgotKataUnik(e.target.value);
+                    setForgotError("");
+                    setForgotNotice("");
+                  }}
+                  autoComplete="off"
+                  placeholder="Kata unik yang kamu buat saat registrasi"
+                  className="mt-1 w-full min-h-[42px] rounded-xl bg-white px-3.5 py-2 text-xs text-[#0B1938] ink-border"
+                />
+                <p className="mt-1 text-[11px] text-[#3B4E73]">
+                  Wajib diisi agar hanya pemilik akun yang dapat meminta reset
+                  password. Tidak peka huruf besar/kecil.
+                </p>
+              </div>
+
+              {forgotError && (
+                <p
+                  id="portal-forgot-error"
+                  role="alert"
+                  className="rounded-xl bg-[#FEE2E2] p-2.5 text-xs font-bold text-[#0B1938]"
+                >
+                  {forgotError}
+                </p>
+              )}
+
+              {forgotNotice && (
+                <p
+                  role="status"
+                  className="rounded-xl bg-[#CCF2EA] p-2.5 text-xs font-bold text-[#0B1938]"
+                >
+                  {forgotNotice}
+                </p>
+              )}
+
+              <div className="flex flex-wrap justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthTab("login");
+                    setForgotError("");
+                    setForgotNotice("");
+                  }}
+                  className="min-h-[40px] rounded-xl bg-white px-4 py-2 text-xs font-bold text-[#0B1938] ink-border"
+                >
+                  Kembali ke masuk
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSendingReset}
+                  className="min-h-[40px] rounded-xl bg-[#026E9C] px-5 py-2 text-xs font-bold text-white ink-border hover:bg-[#01587E] disabled:opacity-60"
+                >
+                  {isSendingReset
+                    ? "Mengirim..."
+                    : forgotNotice
+                      ? "Kirim ulang tautan"
+                      : "Kirim tautan reset"}
+                </button>
+              </div>
+            </form>
+          </>
+        ) : authTab === "login" ? (
           <>
             <p className="mt-2.5 text-xs text-[#3B4E73]">
               Masuk menggunakan email kampus atau NRP.
@@ -601,6 +880,7 @@ export function AppShell({
                   required
                   value={loginPassword}
                   onChange={(e) => setLoginPassword(e.target.value)}
+                  autoComplete="current-password"
                   placeholder="••••••••"
                   className="mt-1 w-full min-h-[42px] rounded-xl bg-white px-3.5 py-2 text-xs text-[#0B1938] ink-border"
                 />
@@ -615,21 +895,30 @@ export function AppShell({
                 </p>
               )}
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={closeAuth}
-                  className="min-h-[40px] rounded-xl bg-white px-4 py-2 text-xs font-bold text-[#0B1938] ink-border"
+                  onClick={openForgotPassword}
+                  className="min-h-[40px] rounded-xl bg-[#FAD956] px-4 py-2 text-xs font-bold text-[#0B1938] ink-border hover:bg-[#F2CC44]"
                 >
-                  Batal
+                  Lupa password?
                 </button>
-                <button
-                  type="submit"
-                  disabled={isLoggingIn}
-                  className="min-h-[40px] rounded-xl bg-[#026E9C] px-5 py-2 text-xs font-bold text-white ink-border hover:bg-[#01587E] disabled:opacity-60"
-                >
-                  {isLoggingIn ? "Memeriksa..." : "Masuk"}
-                </button>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={closeAuth}
+                    className="min-h-[40px] rounded-xl bg-white px-4 py-2 text-xs font-bold text-[#0B1938] ink-border"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isLoggingIn}
+                    className="min-h-[40px] rounded-xl bg-[#026E9C] px-5 py-2 text-xs font-bold text-white ink-border hover:bg-[#01587E] disabled:opacity-60"
+                  >
+                    {isLoggingIn ? "Memeriksa..." : "Masuk"}
+                  </button>
+                </div>
               </div>
             </form>
           </>
@@ -721,6 +1010,32 @@ export function AppShell({
                     placeholder="Mozaki Ibrahim"
                     className="mt-1 w-full min-h-[40px] rounded-xl bg-white px-3.5 py-1.5 text-xs text-[#0B1938] ink-border"
                   />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="modal-reg-kata-unik"
+                    className="block text-xs font-bold text-[#0B1938]"
+                  >
+                    Kata Unik Keamanan
+                  </label>
+                  <input
+                    id="modal-reg-kata-unik"
+                    type="text"
+                    required
+                    minLength={6}
+                    maxLength={64}
+                    value={regKataUnik}
+                    onChange={(e) => setRegKataUnik(e.target.value)}
+                    autoComplete="off"
+                    placeholder="Contoh: kucingoren2019"
+                    className="mt-1 w-full min-h-[40px] rounded-xl bg-white px-3.5 py-1.5 text-xs text-[#0B1938] ink-border"
+                  />
+                  <p className="mt-1 text-[11px] text-[#3B4E73]">
+                    Wajib diingat. Dipakai untuk verifikasi saat lupa password.
+                    Minimal 6 karakter, tidak boleh sama dengan password, dan
+                    tidak peka huruf besar/kecil.
+                  </p>
                 </div>
 
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">

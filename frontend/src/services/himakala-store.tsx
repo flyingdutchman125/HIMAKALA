@@ -11,17 +11,31 @@ import {
   INITIAL_PERIODS,
   INITIAL_PROKER,
 } from "@/data/initial-data";
+import { isMenuActive, type MenuConfig } from "@/lib/menu-config";
 import {
   canCrudProkerWithoutPermission,
   canManageMembersAndPengurus,
   detectProdiFromEmail,
   formatNameFromCampusEmail,
+  isValidKataUnik,
   isValidNoWa,
   isValidNrp,
   isValidStudentPensEmail,
+  normalizeKataUnik,
 } from "@/lib/utils";
 import type { SaveResult } from "@/services/confirmed-save";
-import { fetchProfile, mapProfile, profileColumns, signInMember } from "@/services/member-auth";
+import {
+  fetchProfile,
+  mapProfile,
+  profileColumns,
+  registerMemberRequest,
+  signInMember,
+} from "@/services/member-auth";
+import type {
+  HealthService,
+  ServerHealthWindow,
+  ServerStatusInfo,
+} from "@/services/server-status";
 import { isSupabaseConfigured, sessionStorageKey, supabase } from "@/services/supabase-client";
 import type {
   Anggaran,
@@ -35,6 +49,7 @@ import type {
   Pendaftaran,
   Pengguna,
   Pengurus,
+  ProfileInput,
   PeranPengurus,
   Periode,
   ProdiLamongan,
@@ -50,7 +65,7 @@ export type UIStateSimulation = "normal" | "loading" | "empty" | "error";
 const portalTables = [
   "divisi", "periode", "proker", "published_proker", "anggaran", "dokumen", "berita",
   "pengurus", "aspirasi", "pengguna", "division_staff_candidates", "galeri",
-  "himakala_web_settings", "chair_candidates", "web_admin_log",
+  "himakala_web_settings", "chair_candidates", "web_admin_log", "himakala_menu_config",
 ] as const;
 
 type PortalTable = typeof portalTables[number];
@@ -62,6 +77,41 @@ type AppointmentCandidate = Pick<Pengguna, "id" | "nama" | "nrp" | "prodi"> & { 
 type ChairCandidate = Pick<Pengguna, "id" | "nama" | "nrp" | "peran">;
 
 const unavailableError = "Layanan HIMAKALA belum tersedia. Coba lagi nanti.";
+
+const profilePhotoBucket = "foto-profil";
+const activityPhotoBucket = "foto-kegiatan";
+const profilePhotoMaxBytes = 2 * 1024 * 1024;
+const profilePhotoExtensions: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+};
+
+function activityPhotoPath(url?: string) {
+  if (!url) return null;
+  const marker = `/storage/v1/object/public/${activityPhotoBucket}/`;
+  const index = url.indexOf(marker);
+  if (index === -1) return null;
+  const path = url.slice(index + marker.length).split("?")[0];
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
+function profilePhotoPath(url?: string) {
+  if (!url) return null;
+  const marker = `/storage/v1/object/public/${profilePhotoBucket}/`;
+  const index = url.indexOf(marker);
+  if (index === -1) return null;
+  const path = url.slice(index + marker.length).split("?")[0];
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
 
 interface HimakalaStoreContextValue {
   periods: Periode[];
@@ -85,6 +135,22 @@ interface HimakalaStoreContextValue {
   webSettings: WebSettings;
   saveWebSettings: (settings: WebSettings) => Promise<boolean>;
   appointChair: (id: string) => Promise<boolean>;
+  menuConfig: MenuConfig;
+  isMenuActive: (key: string) => boolean;
+  saveMenuConfig: (items: {
+    key: string;
+    label: string;
+    aktif: boolean;
+    urutan: number;
+  }[]) => Promise<boolean>;
+  readServerStatus: () => Promise<ServerStatusInfo | null>;
+  readServerHealth: (hours: number) => Promise<ServerHealthWindow | null>;
+  recordBrowserHealth: (
+    layanan: Exclude<HealthService, "database">,
+    ok: boolean,
+    latensiMs: number,
+    keterangan: string,
+  ) => Promise<void>;
   activityLogs: LogAktivitas[];
 
   uiState: UIStateSimulation;
@@ -96,6 +162,10 @@ interface HimakalaStoreContextValue {
 
   // Sesi Autentikasi User Biasa vs Kepengurusan 6 Divisi (Berdasarkan Enum Database)
   currentUser: Pengguna | null;
+  isSessionLoading: boolean;
+  saveOwnProfile: (input: ProfileInput) => Promise<SaveResult<ProfileInput>>;
+  uploadProfilePhoto: (file: File) => Promise<SaveResult<{ foto_url: string }>>;
+  removeProfilePhoto: () => Promise<SaveResult<{ foto_url: null }>>;
   isKepengurusan: boolean;
   canManageMembership: boolean;
   currentDivision: Divisi | null;
@@ -110,6 +180,7 @@ interface HimakalaStoreContextValue {
     email: string;
     password: string;
     confirmPassword: string;
+    kata_unik: string;
     prodi?: ProdiLamongan;
     autoLogin?: boolean;
   }, submissionId: string) => Promise<SaveResult<Pengguna>>;
@@ -200,7 +271,9 @@ interface HimakalaStoreContextValue {
     ringkasan: string;
     isi: string;
     kategori: Berita["kategori"];
-  }) => Promise<boolean>;
+  }, fotoFile?: File) => Promise<boolean>;
+  uploadGalleryPhoto: (galleryId: string, file: File) => Promise<SaveResult<{ foto_url: string }>>;
+  removeGalleryPhoto: (galleryId: string) => Promise<SaveResult<{ foto_url: null }>>;
   deleteNewsArticle: (newsId: string) => Promise<boolean>;
   deleteMember: (memberId: string) => Promise<boolean>;
 }
@@ -225,6 +298,7 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
   const [divisionStaffCandidates, setDivisionStaffCandidates] = useState<AppointmentCandidate[]>([]);
   const [chairCandidates, setChairCandidates] = useState<ChairCandidate[]>([]);
   const [webAdminLog, setWebAdminLog] = useState<LogAktivitas[]>([]);
+  const [menuConfig, setMenuConfig] = useState<MenuConfig>({});
   const [webSettings, setWebSettings] = useState<WebSettings>({ nama_portal: "HIMAKALA", pengumuman: "" });
   const activityLogs = INITIAL_ACTIVITY_LOGS;
 
@@ -246,6 +320,7 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
     };
   }
   const [currentUser, setCurrentUser] = useState<Pengguna | null>(null);
+  const [isSessionLoading, setIsSessionLoading] = useState(Boolean(supabase));
   const sessionUserId = currentUser?.id;
   const sessionRole = currentUser?.peran;
   const sessionDivision = currentUser?.divisi_slug;
@@ -262,6 +337,7 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
       const version = ++revision;
       if (!session) {
         setCurrentUser(null);
+        setIsSessionLoading(false);
         return;
       }
       // Supabase processes Auth callbacks under its session lock.
@@ -270,6 +346,8 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
           if (version === revision) setCurrentUser(profile?.status === "aktif" ? profile : null);
         }).catch(() => {
           if (version === revision) setCurrentUser(null);
+        }).finally(() => {
+          if (version === revision) setIsSessionLoading(false);
         });
       }, 0);
     });
@@ -362,6 +440,15 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
           case "chair_candidates": setChairCandidates(data as ChairCandidate[]); break;
           case "web_admin_log": setWebAdminLog(data as LogAktivitas[]); break;
           case "himakala_web_settings": if (data[0]) setWebSettings(data[0] as WebSettings); break;
+          case "himakala_menu_config": {
+            const rows = data as { item_key: string; label: string; aktif: boolean; urutan: number }[];
+            const next: MenuConfig = {};
+            for (const row of rows) {
+              next[row.item_key] = { label: row.label, aktif: row.aktif, urutan: row.urutan };
+            }
+            setMenuConfig(next);
+            break;
+          }
         }
         updateStatus(table, "normal");
       } catch {
@@ -407,6 +494,107 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
     return new Date().toISOString().slice(0, 10);
   }
 
+  async function saveOwnProfile(input: ProfileInput): Promise<SaveResult<ProfileInput>> {
+    if (!supabase || !currentUser) return { ok: false, error: "Silakan masuk kembali." };
+
+    const profileId = currentUser.id;
+    const nama = input.nama.trim();
+    const no_wa = input.no_wa.replace(/[\s-]/g, "");
+    if (nama.length < 2 || nama.length > 120) {
+      return { ok: false, error: "Nama harus terdiri dari 2 sampai 120 karakter." };
+    }
+    if (no_wa && !isValidNoWa(no_wa)) {
+      return { ok: false, error: "Masukkan nomor WhatsApp yang valid, misalnya 081234567890." };
+    }
+
+    const { data, error } = await supabase.from("pengguna")
+      .update({ nama, no_wa: no_wa || null, prodi: input.prodi || null })
+      .eq("id", profileId)
+      .select("nama,no_wa,prodi")
+      .maybeSingle();
+    if (error || !data) return { ok: false, error: "Profil gagal disimpan. Coba lagi." };
+
+    setCurrentUser((user) => user?.id === profileId ? {
+      ...user, nama: data.nama, no_wa: data.no_wa ?? undefined, prodi: data.prodi ?? undefined,
+    } : user);
+    loadPortalTables.current?.(["pengguna"]);
+    return { ok: true, data: { nama: data.nama, no_wa: data.no_wa ?? "", prodi: data.prodi ?? "" } };
+  }
+
+  async function uploadProfilePhoto(file: File): Promise<SaveResult<{ foto_url: string }>> {
+    if (!supabase || !currentUser) return { ok: false, error: "Silakan masuk kembali." };
+
+    const extension = profilePhotoExtensions[file.type];
+    if (!extension) {
+      return { ok: false, error: "Format foto harus JPG, PNG, atau WebP." };
+    }
+    if (file.size === 0) {
+      return { ok: false, error: "Berkas foto kosong. Pilih foto lain." };
+    }
+    if (file.size > profilePhotoMaxBytes) {
+      return { ok: false, error: "Ukuran foto maksimal 2 MB." };
+    }
+
+    const profileId = currentUser.id;
+    const previousUrl = currentUser.foto_url;
+    const { data: { user: authUser }, error: authError } = await supabase.auth.getUser();
+    if (authError || !authUser) return { ok: false, error: "Sesi tidak valid. Silakan masuk kembali." };
+
+    const path = `${authUser.id}/avatar-${Date.now()}.${extension}`;
+    const storage = supabase.storage.from(profilePhotoBucket);
+    const { error: uploadError } = await storage.upload(path, file, {
+      contentType: file.type,
+      cacheControl: "3600",
+      upsert: false,
+    });
+    if (uploadError) {
+      return { ok: false, error: "Foto gagal diunggah. Pastikan format JPG/PNG/WebP dan ukuran maksimal 2 MB." };
+    }
+
+    const foto_url = storage.getPublicUrl(path).data.publicUrl;
+    const { data, error } = await supabase.from("pengguna")
+      .update({ foto_url })
+      .eq("id", profileId)
+      .select("foto_url")
+      .maybeSingle();
+    if (error || !data?.foto_url) {
+      await storage.remove([path]);
+      return { ok: false, error: "Foto gagal disimpan ke profil. Coba lagi." };
+    }
+
+    const previousPath = profilePhotoPath(previousUrl);
+    if (previousPath && previousPath !== path && previousPath.startsWith(`${authUser.id}/`)) {
+      await storage.remove([previousPath]);
+    }
+
+    const savedUrl = data.foto_url as string;
+    setCurrentUser((user) => user?.id === profileId ? { ...user, foto_url: savedUrl } : user);
+    loadPortalTables.current?.(["pengguna"]);
+    return { ok: true, data: { foto_url: savedUrl } };
+  }
+
+  async function removeProfilePhoto(): Promise<SaveResult<{ foto_url: null }>> {
+    if (!supabase || !currentUser) return { ok: false, error: "Silakan masuk kembali." };
+
+    const profileId = currentUser.id;
+    const previousUrl = currentUser.foto_url;
+    const { data, error } = await supabase.from("pengguna")
+      .update({ foto_url: null })
+      .eq("id", profileId)
+      .select("id")
+      .maybeSingle();
+    if (error || !data?.id) return { ok: false, error: "Foto profil gagal dihapus. Coba lagi." };
+
+    const previousPath = profilePhotoPath(previousUrl);
+    if (previousPath) {
+      await supabase.storage.from(profilePhotoBucket).remove([previousPath]);
+    }
+
+    setCurrentUser((user) => user?.id === profileId ? { ...user, foto_url: undefined } : user);
+    loadPortalTables.current?.(["pengguna"]);
+    return { ok: true, data: { foto_url: null } };
+  }
+
   async function loginWithCredentials(identifier: string, password: string) {
     const cleanInput = identifier.trim().toLowerCase();
     if (!cleanInput || !password) return { ok: false, error: "Email / NRP dan password wajib diisi." };
@@ -433,6 +621,7 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
     email: string;
     password: string;
     confirmPassword: string;
+    kata_unik: string;
     prodi?: ProdiLamongan;
     autoLogin?: boolean;
   }, _submissionId: string): Promise<SaveResult<Pengguna>> {
@@ -441,6 +630,7 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
     const cleanEmail = payload.email.trim().toLowerCase();
     const pass1 = payload.password.trim();
     const pass2 = payload.confirmPassword.trim();
+    const kataUnik = normalizeKataUnik(payload.kata_unik);
 
     // Jika dipanggil dari panel admin (autoLogin === false), pastikan hanya Ketua atau Sekretaris yang boleh menambah anggota
     if (payload.autoLogin === false && !canManageMembersAndPengurus(currentUser?.peran)) {
@@ -486,6 +676,20 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
       };
     }
 
+    if (!kataUnik) {
+      return { ok: false, error: "Kata unik keamanan wajib diisi." };
+    }
+    if (!isValidKataUnik(kataUnik)) {
+      return {
+        ok: false,
+        error:
+          "Kata unik keamanan minimal 6 karakter, memuat huruf, dan hanya boleh berisi huruf, angka, spasi, titik, garis bawah, atau strip.",
+      };
+    }
+    if (kataUnik === pass1.toLowerCase()) {
+      return { ok: false, error: "Kata unik keamanan tidak boleh sama dengan password." };
+    }
+
     if (!supabase) return { ok: false, error: unavailableError };
     const profile = {
       nama: payload.nama?.trim() || formatNameFromCampusEmail(cleanEmail),
@@ -495,24 +699,36 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
     };
     const saveError = "Registrasi belum dapat dikonfirmasi. Periksa email dan NRP, lalu coba lagi.";
     if (payload.autoLogin === false) {
-      const { data, error } = await supabase.functions.invoke<{ auth_user_id: string }>("member-auth", {
-        body: { action: "create-member", email: cleanEmail, password: pass1, ...profile },
-      });
-      if (error || !data?.auth_user_id) return { ok: false, error: saveError };
-      const savedProfile = await fetchProfile(data.auth_user_id);
+      const result = await registerMemberRequest({
+        action: "create-member",
+        email: cleanEmail,
+        password: pass1,
+        ...profile,
+        kata_unik: kataUnik,
+      }, saveError);
+      if (!result.ok || !result.authUserId) return { ok: false, error: result.error || saveError };
+      const savedProfile = await fetchProfile(result.authUserId);
       if (!savedProfile) return { ok: false, error: saveError };
       loadPortalTables.current?.(["pengguna"]);
       return { ok: true, data: savedProfile };
     }
-    const { data, error } = await supabase.auth.signUp({
+    const result = await registerMemberRequest({
+      action: "register-member",
       email: cleanEmail,
       password: pass1,
-      options: { data: { himakala_profile: profile } },
-    });
-    if (error || !data.user || data.user.identities?.length === 0) return { ok: false, error: saveError };
+      ...profile,
+      kata_unik: kataUnik,
+    }, saveError);
+    if (!result.ok) return { ok: false, error: result.error || saveError };
     return {
       ok: true,
-      data: { ...profile, id: data.user.id, email: cleanEmail, peran: "anggota", status: "aktif" },
+      data: {
+        ...profile,
+        id: result.authUserId || "",
+        email: cleanEmail,
+        peran: "anggota",
+        status: "aktif",
+      },
     };
   }
 
@@ -565,6 +781,48 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
     setWebSettings({ nama_portal, pengumuman });
     loadPortalTables.current?.(["himakala_web_settings", "web_admin_log"]);
     return true;
+  }
+
+  async function saveMenuConfig(items: {
+    key: string;
+    label: string;
+    aktif: boolean;
+    urutan: number;
+  }[]) {
+    if (!supabase || currentUser?.peran !== "admin_web") return false;
+    const { error } = await supabase.rpc("himakala_update_menu_config", { items });
+    if (error) return false;
+    loadPortalTables.current?.(["himakala_menu_config"]);
+    return true;
+  }
+
+  async function readServerStatus(): Promise<ServerStatusInfo | null> {
+    if (!supabase || currentUser?.peran !== "admin_web") return null;
+    const { data, error } = await supabase.rpc("himakala_server_status");
+    if (error || !data) return null;
+    return data as ServerStatusInfo;
+  }
+
+  async function readServerHealth(hours: number): Promise<ServerHealthWindow | null> {
+    if (!supabase || currentUser?.peran !== "admin_web") return null;
+    const { data, error } = await supabase.rpc("himakala_server_health_window", { p_hours: hours });
+    if (error || !data) return null;
+    return data as ServerHealthWindow;
+  }
+
+  async function recordBrowserHealth(
+    layanan: Exclude<HealthService, "database">,
+    ok: boolean,
+    latensiMs: number,
+    keterangan: string,
+  ) {
+    if (!supabase || currentUser?.peran !== "admin_web") return;
+    await supabase.rpc("himakala_record_browser_health", {
+      p_layanan: layanan,
+      p_ok: ok,
+      p_latensi_ms: latensiMs,
+      p_keterangan: keterangan,
+    });
   }
 
   async function appointChair(id: string) {
@@ -749,16 +1007,103 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
     return true;
   }
 
-  async function createNewsArticle(payload: Pick<Berita, "judul" | "ringkasan" | "isi" | "kategori">) {
+  async function uploadActivityPhoto(file: File): Promise<SaveResult<{ foto_url: string }>> {
+    if (!supabase || !currentUser) return { ok: false, error: "Silakan masuk kembali." };
+
+    const extension = profilePhotoExtensions[file.type];
+    if (!extension) return { ok: false, error: "Format foto harus JPG, PNG, atau WebP." };
+    if (file.size === 0) return { ok: false, error: "Berkas foto kosong. Pilih foto lain." };
+    if (file.size > profilePhotoMaxBytes) return { ok: false, error: "Ukuran foto maksimal 2 MB." };
+
+    const { data: { user: authUser }, error: authError } = await supabase.auth.getUser();
+    if (authError || !authUser) return { ok: false, error: "Sesi tidak valid. Silakan masuk kembali." };
+
+    const path = `${authUser.id}/kegiatan-${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${extension}`;
+    const storage = supabase.storage.from(activityPhotoBucket);
+    const { error: uploadError } = await storage.upload(path, file, {
+      contentType: file.type,
+      cacheControl: "3600",
+      upsert: false,
+    });
+    if (uploadError) {
+      return { ok: false, error: "Foto gagal diunggah. Pastikan format JPG/PNG/WebP dan ukuran maksimal 2 MB." };
+    }
+    return { ok: true, data: { foto_url: storage.getPublicUrl(path).data.publicUrl } };
+  }
+
+  async function createNewsArticle(
+    payload: Pick<Berita, "judul" | "ringkasan" | "isi" | "kategori">,
+    fotoFile?: File,
+  ) {
     if (!supabase || !currentUser) return false;
+
+    let foto_url: string | undefined;
+    if (fotoFile) {
+      const uploaded = await uploadActivityPhoto(fotoFile);
+      if (!uploaded.ok) return false;
+      foto_url = uploaded.data.foto_url;
+    }
+
     const slug = payload.judul.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     const { data, error } = await supabase.from("berita").insert({
-      ...payload, slug: (slug || "berita") + "-" + crypto.randomUUID().slice(0, 8),
+      ...payload, ...(foto_url ? { foto_url } : {}),
+      slug: (slug || "berita") + "-" + crypto.randomUUID().slice(0, 8),
       penulis: currentUser.nama, status_terbit: true,
     }).select("id").single();
-    if (error || !data?.id) return false;
+    if (error || !data?.id) {
+      const uploadedPath = activityPhotoPath(foto_url);
+      if (uploadedPath) await supabase.storage.from(activityPhotoBucket).remove([uploadedPath]);
+      return false;
+    }
     loadPortalTables.current?.(["berita"]);
     return true;
+  }
+
+  async function uploadGalleryPhoto(
+    galleryId: string,
+    file: File,
+  ): Promise<SaveResult<{ foto_url: string }>> {
+    if (!supabase || !currentUser) return { ok: false, error: "Silakan masuk kembali." };
+    const item = gallery.find((entry) => entry.id === galleryId);
+    const uploaded = await uploadActivityPhoto(file);
+    if (!uploaded.ok) return uploaded;
+
+    const foto_url = uploaded.data.foto_url;
+    const { data, error } = await supabase.from("galeri")
+      .update({ foto_url })
+      .eq("id", galleryId)
+      .select("foto_url")
+      .maybeSingle();
+    if (error || !data?.foto_url) {
+      const uploadedPath = activityPhotoPath(foto_url);
+      if (uploadedPath) await supabase.storage.from(activityPhotoBucket).remove([uploadedPath]);
+      return { ok: false, error: "Foto gagal disimpan ke kegiatan. Coba lagi." };
+    }
+
+    const previousPath = activityPhotoPath(item?.foto_url);
+    if (previousPath && previousPath !== activityPhotoPath(foto_url)) {
+      await supabase.storage.from(activityPhotoBucket).remove([previousPath]);
+    }
+    loadPortalTables.current?.(["galeri"]);
+    return { ok: true, data: { foto_url: data.foto_url as string } };
+  }
+
+  async function removeGalleryPhoto(
+    galleryId: string,
+  ): Promise<SaveResult<{ foto_url: null }>> {
+    if (!supabase || !currentUser) return { ok: false, error: "Silakan masuk kembali." };
+    const item = gallery.find((entry) => entry.id === galleryId);
+    const { data, error } = await supabase.from("galeri")
+      .update({ foto_url: null })
+      .eq("id", galleryId)
+      .select("id")
+      .maybeSingle();
+    if (error || !data?.id) return { ok: false, error: "Foto kegiatan gagal dihapus. Coba lagi." };
+
+    const previousPath = activityPhotoPath(item?.foto_url);
+    if (previousPath) await supabase.storage.from(activityPhotoBucket).remove([previousPath]);
+    loadPortalTables.current?.(["galeri"]);
+    return { ok: true, data: { foto_url: null } };
   }
 
   async function deleteMember(memberId: string) {
@@ -793,12 +1138,22 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
         webSettings,
         saveWebSettings,
         appointChair,
+        menuConfig,
+        isMenuActive: (key) => isMenuActive(menuConfig, key),
+        saveMenuConfig,
+        readServerStatus,
+        readServerHealth,
+        recordBrowserHealth,
         activityLogs,
         uiState,
         setUiState,
         dataView,
         isCloudConnected: isSupabaseConfigured,
         currentUser,
+        isSessionLoading,
+        saveOwnProfile,
+        uploadProfilePhoto,
+        removeProfilePhoto,
         isKepengurusan,
         canManageMembership,
         currentDivision,
@@ -824,6 +1179,8 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
         respondToAspiration,
         deleteAspiration: (id) => deleteRow("aspirasi", id),
         createNewsArticle,
+        uploadGalleryPhoto,
+        removeGalleryPhoto,
         deleteNewsArticle: (id) => deleteRow("berita", id),
         deleteMember,
       }}

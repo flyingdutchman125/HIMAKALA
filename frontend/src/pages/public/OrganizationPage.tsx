@@ -1,11 +1,11 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Code2, Globe2, HandHeart, Megaphone, Network, Users } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Code2, Globe2, HandHeart, Megaphone, Network, Users, X } from "lucide-react";
 import organizationArt from "@/assets/kartu-organisasi.webp";
 import { DataStateView, InitialAvatar } from "@/components/shared/DataStateView";
 import { PixelBar, PixelIntro } from "@/components/shared/PixelPanels";
+import { buildPyramidRows, pengurusJabatanRank } from "@/lib/utils";
 import { useHimakalaStore } from "@/services/himakala-store";
-import type { DivisiSlug } from "@/types/entities";
+import type { DivisiSlug, Pengurus } from "@/types/entities";
 
 const divisionIcons = {
   bph: Network,
@@ -16,40 +16,60 @@ const divisionIcons = {
   rstek: Code2,
 } satisfies Record<DivisiSlug, typeof Network>;
 
+function sortByJabatan(members: Pengurus[]) {
+  return [...members].sort(
+    (a, b) =>
+      pengurusJabatanRank(a.jabatan) - pengurusJabatanRank(b.jabatan) ||
+      a.jabatan.localeCompare(b.jabatan, "id") ||
+      a.nama.localeCompare(b.nama, "id"),
+  );
+}
+
 export function OrganizationPage() {
-  const {
-    activePeriod, divisions, members, dataView, isKepengurusan,
-  } = useHimakalaStore();
+  const { activePeriod, divisions, members, dataView } = useHimakalaStore();
   const [selectedDivisiId, setSelectedDivisiId] = useState("all");
-  const navigate = useNavigate();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   const periodMembers = members.filter((member) => member.id_periode === activePeriod.id);
-  const filteredMembers = periodMembers.filter(
-    (member) => selectedDivisiId === "all" || member.id_divisi === selectedDivisiId
-  );
   const selectedDivision = divisions.find((division) => division.id === selectedDivisiId);
+  const divisionMembers = sortByJabatan(
+    periodMembers.filter((member) => member.id_divisi === selectedDivisiId),
+  );
+  const pyramidRows = buildPyramidRows(divisionMembers);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (selectedDivisiId === "all" || !dialog || dialog.open) return;
+    dialog.showModal();
+  }, [selectedDivisiId]);
+
+  function closeDialog() {
+    dialogRef.current?.close();
+  }
 
   return (
     <div className="pixel-page space-y-7">
       <PixelIntro
         title="Divisi & pengurus HIMAKALA"
-        description="Kenali peran tiap divisi dan pilih salah satunya untuk menyaring daftar pengurus."
+        description="Kenali peran tiap divisi. Pilih salah satu divisi untuk melihat struktur pengurusnya."
         image={organizationArt}
       />
 
       <DataStateView {...dataView("divisi")} emptyTitle="Belum ada divisi" emptyDescription="Daftar divisi akan ditampilkan saat tersedia." isEmpty={divisions.length === 0}>
-        <div className="pixel-grid" aria-label="Filter daftar pengurus" role="group">
+        <div className="pixel-grid" aria-label="Daftar divisi HIMAKALA" role="group">
           {divisions.map((division) => {
             const Icon = divisionIcons[division.slug] ?? Users;
             const count = periodMembers.filter((member) => member.id_divisi === division.id).length;
-            const selected = selectedDivisiId === division.id;
             return (
               <button
                 key={division.id}
                 type="button"
-                aria-pressed={selected}
-                aria-controls="daftar-pengurus"
-                onClick={() => setSelectedDivisiId(selected ? "all" : division.id)}
+                aria-haspopup="dialog"
+                onClick={(event) => {
+                  triggerRef.current = event.currentTarget;
+                  setSelectedDivisiId(division.id);
+                }}
                 data-tone={division.warna_kartu}
                 className="pixel-panel pixel-card"
               >
@@ -64,53 +84,87 @@ export function OrganizationPage() {
         </div>
       </DataStateView>
 
-      <section id="daftar-pengurus" aria-labelledby="judul-pengurus" className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 id="judul-pengurus" className="pixel-heading" aria-live="polite">
-            {selectedDivision?.nama ?? "Daftar pengurus"}
-          </h2>
-          {selectedDivision && (
-            <button type="button" className="pixel-action" onClick={() => setSelectedDivisiId("all")}>
-              Semua divisi
-            </button>
-          )}
-        </div>
-        <DataStateView
-          {...dataView("periode", "pengurus")}
-          isEmpty={filteredMembers.length === 0}
-          emptyTitle="Daftar pengurus masih kosong"
-          emptyDescription={
-            isKepengurusan
-              ? "Tambahkan pengurus tiap divisi melalui menu Data Pengurus."
-              : "Data pengurus akan tampil setelah diisi oleh kepengurusan."
-          }
-          emptyActionLabel={isKepengurusan ? "Tambah Pengurus" : undefined}
-          onEmptyAction={isKepengurusan ? () => navigate("/admin?tab=pengurus") : undefined}
-        >
-          <div className="pixel-grid">
-            {filteredMembers.map((member) => {
-              const division = divisions.find((item) => item.id === member.id_divisi);
-              return (
-                <article key={member.id} className="pixel-panel pixel-card" data-tone={division?.warna_kartu}>
-                  <PixelBar icon={Users}>
-                    <span>{division?.nama ?? "Pengurus"}</span>
-                    <span>{member.prodi === "Teknik Informatika" ? "TI" : "MMB"}</span>
-                  </PixelBar>
-                  <div className="pixel-card-body">
-                    <div className="flex min-w-0 items-start gap-3">
-                      <InitialAvatar name={member.nama} bg="bg-white" />
-                      <div className="min-w-0">
-                        <h3 className="pixel-panel-title">{member.nama}</h3>
-                        <p className="mt-1">{member.jabatan}</p>
-                      </div>
+      <dialog
+        ref={dialogRef}
+        aria-labelledby="modal-divisi-title"
+        onClose={() => {
+          setSelectedDivisiId("all");
+          triggerRef.current?.focus({ preventScroll: true });
+        }}
+        onClick={(event) => {
+          if (event.target === dialogRef.current) closeDialog();
+        }}
+        className="portal-dialog pixel-reading-dialog max-h-[calc(100dvh-2rem)] overflow-y-auto"
+      >
+        {selectedDivision && (
+          <>
+            <PixelBar icon={divisionIcons[selectedDivision.slug] ?? Users}>
+              Struktur divisi
+            </PixelBar>
+            <div className="pixel-content">
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <h2 id="modal-divisi-title" className="pixel-heading break-words">
+                    {selectedDivision.nama}
+                  </h2>
+                  <p className="mt-2 text-sm text-muted">{selectedDivision.deskripsi}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeDialog}
+                  aria-label="Tutup"
+                  className="portal-icon-button shrink-0"
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
+
+              <DataStateView
+                {...dataView("periode", "pengurus")}
+                isEmpty={divisionMembers.length === 0}
+                emptyTitle="Belum ada pengurus di divisi ini"
+                emptyDescription="Data pengurus akan tampil setelah diisi oleh kepengurusan."
+              >
+                <div className="mt-6 flex flex-col items-center">
+                  {pyramidRows.map((row, rowIndex) => (
+                    <div key={rowIndex} className="flex w-full flex-col items-center">
+                      {rowIndex > 0 && (
+                        <span aria-hidden="true" className="h-4 w-px bg-[#0B1938]/30" />
+                      )}
+                      <ul className="flex list-none flex-wrap items-end justify-center gap-3 sm:gap-5">
+                        {row.map((member) => (
+                          <li
+                            key={member.id}
+                            className="flex w-[6.5rem] flex-col items-center text-center sm:w-[7.5rem]"
+                          >
+                            <InitialAvatar
+                              name={member.nama}
+                              bg="bg-white"
+                              className="h-16 w-16 text-base sm:h-20 sm:w-20 sm:text-lg"
+                            />
+                            <p className="mt-2 text-xs font-bold leading-tight text-[#0B1938] [overflow-wrap:anywhere]">
+                              {member.nama}
+                            </p>
+                            <p className="mt-0.5 text-[11px] leading-tight text-muted [overflow-wrap:anywhere]">
+                              {member.jabatan}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
                     </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        </DataStateView>
-      </section>
+                  ))}
+                </div>
+              </DataStateView>
+
+              {divisionMembers.length > 0 && (
+                <p className="mt-6 border-t border-[#0B1938]/15 pt-3 text-xs font-semibold text-muted">
+                  {divisionMembers.length} pengurus di {selectedDivision.nama} · Periode {activePeriod.nama}
+                </p>
+              )}
+            </div>
+          </>
+        )}
+      </dialog>
     </div>
   );
 }

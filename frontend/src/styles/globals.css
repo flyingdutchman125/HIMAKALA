@@ -217,6 +217,66 @@
   background: #e0edf4;
 }
 
+.portal-account {
+  position: relative;
+}
+
+.portal-account-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 50;
+  width: 15rem;
+  max-width: calc(100vw - 2rem);
+  padding: 0.5rem;
+  border: 1px solid var(--portal-ink);
+  border-radius: 8px;
+  background: var(--portal-paper);
+  box-shadow: 4px 4px 0 var(--portal-ink);
+}
+
+.portal-account-summary {
+  margin-bottom: 0.35rem;
+  padding: 0.45rem 0.6rem 0.55rem;
+  border-bottom: 1px solid var(--portal-line);
+}
+
+.portal-account-summary strong,
+.portal-account-summary span {
+  display: block;
+}
+
+.portal-account-summary strong {
+  color: var(--portal-ink);
+  font-size: 0.85rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.portal-account-summary span {
+  margin-top: 0.15rem;
+  color: #3b4e73;
+  font-size: 0.72rem;
+}
+
+.portal-account-item {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.5rem 0.6rem;
+  border-radius: 6px;
+  color: var(--portal-ink);
+  font-size: 0.88rem;
+  font-weight: 700;
+  text-align: left;
+}
+
+.portal-account-item:hover {
+  background: #e0edf4;
+}
+
 .portal-menu-toggle {
   display: none;
 }

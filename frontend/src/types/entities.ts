@@ -124,6 +124,7 @@ export interface Berita {
   penulis: string;
   tanggal: string;
   status_terbit: boolean;
+  foto_url?: string;
 }
 
 export interface Dokumen {
@@ -146,6 +147,7 @@ export interface Galeri {
   keterangan: string;
   tanggal: string;
   warna_kartu: WarnaKartuPastel;
+  foto_url?: string;
 }
 
 export interface Aspirasi {
@@ -178,6 +180,7 @@ export interface Pengguna {
   id: string;
   nrp?: string;
   no_wa?: string;
+  foto_url?: string;
   prodi?: ProdiLamongan;
   nama: string;
   email: string;
@@ -185,6 +188,16 @@ export interface Pengguna {
   id_divisi?: string | null;
   divisi_slug?: DivisiSlug;
   status: "aktif" | "nonaktif";
+}
+
+/**
+ * Kolom profil yang boleh diubah sendiri oleh pemilik akun.
+ * Email, NRP, peran, dan divisi tetap dikelola pengurus.
+ */
+export interface ProfileInput {
+  nama: string;
+  no_wa: string;
+  prodi: ProdiLamongan | "";
 }
 
 export interface LogAktivitas {

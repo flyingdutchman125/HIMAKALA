@@ -4,14 +4,29 @@ import { useSearchParams } from "react-router-dom";
 import { DataStateView } from "@/components/shared/DataStateView";
 import { PixelBar } from "@/components/shared/PixelPanels";
 import { getRoleLabel } from "@/lib/utils";
+import { MenuConfigPanel } from "@/pages/admin/MenuConfigPanel";
+import { ServerStatusPanel } from "@/pages/admin/ServerStatusPanel";
 import { useHimakalaStore } from "@/services/himakala-store";
 
 const fieldClass = "mt-1 w-full min-h-[44px] rounded-xl bg-[#F5F8FC] px-3 py-2 text-sm ink-border";
 
+const WEB_ADMIN_TABS = [
+  "pengaturan-web",
+  "status-server",
+  "kelola-menu",
+  "angkat-ketua",
+  "log-web",
+] as const;
+type WebAdminTab = typeof WEB_ADMIN_TABS[number];
+
 export function WebAdminPanel() {
-  const { webSettings, chairCandidates, webAdminLog, saveWebSettings, appointChair, dataView } = useHimakalaStore();
+  const { webSettings, chairCandidates, webAdminLog, saveWebSettings, appointChair, dataView, isMenuActive } = useHimakalaStore();
   const [params] = useSearchParams();
-  const tab = params.get("tab");
+  const requestedTab = params.get("tab") as WebAdminTab | null;
+  const activeTab =
+    requestedTab && WEB_ADMIN_TABS.includes(requestedTab) && isMenuActive(`admin:${requestedTab}`)
+      ? requestedTab
+      : WEB_ADMIN_TABS.find((tab) => isMenuActive(`admin:${tab}`)) ?? "pengaturan-web";
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [announcementDraft, setAnnouncementDraft] = useState<string | null>(null);
   const [targetId, setTargetId] = useState("");
@@ -39,7 +54,11 @@ export function WebAdminPanel() {
         </p>
       )}
 
-      {tab === "angkat-ketua" ? (
+      {activeTab === "status-server" ? (
+        <ServerStatusPanel />
+      ) : activeTab === "kelola-menu" ? (
+        <MenuConfigPanel />
+      ) : activeTab === "angkat-ketua" ? (
         <DataStateView {...dataView("chair_candidates")} isEmpty={chairCandidates.length === 0}
           emptyTitle="Belum ada calon Ketua" emptyDescription="Calon harus berstatus aktif, memiliki program studi, dan memiliki akun dengan email terkonfirmasi.">
           <form className="ink-card space-y-4 bg-white p-5" onSubmit={async (event) => {
@@ -79,7 +98,7 @@ export function WebAdminPanel() {
             </button>
           </form>
         </DataStateView>
-      ) : tab === "log-web" ? (
+      ) : activeTab === "log-web" ? (
         <DataStateView {...dataView("web_admin_log")} isEmpty={webAdminLog.length === 0}
           emptyTitle="Belum ada aktivitas Admin Web" emptyDescription="Perubahan pengaturan dan pengangkatan Ketua akan tercatat di sini.">
           <section className="ink-card space-y-3 bg-white p-5">

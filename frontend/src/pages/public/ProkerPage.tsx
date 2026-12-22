@@ -1,7 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, ArrowUpRight, Calendar as CalendarIcon, LayoutGrid, List, Ticket } from "lucide-react";
-import { useConfirmedSubmission } from "@/hooks/use-confirmed-submission";
+import { ArrowLeft, ArrowUpRight, Calendar as CalendarIcon, Info, LayoutGrid, List } from "lucide-react";
 import prokerArt from "@/assets/kartu-proker.webp";
 import { PixelBar, PixelIntro } from "@/components/shared/PixelPanels";
 import {
@@ -14,7 +13,15 @@ import {
   formatTanggal,
 } from "@/lib/utils";
 import { useHimakalaStore } from "@/services/himakala-store";
-import type { ProdiLamongan } from "@/types/entities";
+
+function InfoRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <dt className="text-xs text-[#3B4E73]">{label}</dt>
+      <dd className="mt-0.5 font-bold text-[#0B1938]">{children}</dd>
+    </div>
+  );
+}
 
 export function ProkerPage() {
   const { slug } = useParams<{ slug?: string }>();
@@ -24,9 +31,6 @@ export function ProkerPage() {
     divisions,
     publishedProkers,
     budgets,
-    registrationCounts,
-    registerForProker,
-    isCloudConnected,
     dataView,
     isKepengurusan,
   } = useHimakalaStore();
@@ -35,15 +39,6 @@ export function ProkerPage() {
   const [selectedDivisi, setSelectedDivisi] = useState<string>("all");
   const [selectedStatus, setSelectedStatus] = useState<string>("all");
   const [viewMode, setViewMode] = useState<"cards" | "calendar">("cards");
-
-  const [regNama, setRegNama] = useState("");
-  const [regNrp, setRegNrp] = useState("");
-  const [regProdi, setRegProdi] = useState<ProdiLamongan>("Teknik Informatika");
-  const [regPeran, setRegPeran] = useState<"Peserta" | "Panitia">("Peserta");
-  const [regKontak, setRegKontak] = useState("");
-  const [regError, setRegError] = useState("");
-  const [regSuccess, setRegSuccess] = useState("");
-  const { saving: isRegistering, save: saveRegistration } = useConfirmedSubmission();
   const currentSlug = useRef(slug);
   currentSlug.current = slug;
 
@@ -87,46 +82,9 @@ export function ProkerPage() {
       (b) =>
         b.id_proker === detail.id && b.status_persetujuan === "disetujui"
     );
-    const prokerRegistrations = registrationCounts[detail.id] ?? 0;
-
-    async function handleRegistrationSubmit(e: React.FormEvent) {
-      e.preventDefault();
-      if (isRegistering) return;
-      setRegError("");
-      setRegSuccess("");
-
-      if (regNama.trim().length < 3 || regNrp.trim().length < 6 || !regKontak.trim()) {
-        setRegError("Lengkapi Nama, NRP, dan Kontak aktif.");
-        return;
-      }
-
-      const result = await saveRegistration({
-        id_proker: detail!.id,
-        nama: regNama.trim(),
-        nrp: regNrp.trim(),
-        prodi: regProdi,
-        peran_dipilih: regPeran,
-        kontak: regKontak.trim(),
-        alasan: "Pendaftaran kegiatan",
-      }, registerForProker);
-
-      if (!result || currentSlug.current !== slug) return;
-      if (!result.ok) {
-        setRegError(result.error);
-        return;
-      }
-
-      setRegSuccess(isCloudConnected
-        ? `Pendaftaran sebagai ${result.data.peran_dipilih} sudah tersimpan.`
-        : "Pendaftaran kegiatan tersimpan di browser ini (mode lokal).");
-      setRegNama("");
-      setRegNrp("");
-      setRegKontak("");
-    }
-
     return (
       <div className="pixel-page space-y-6">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <Link
             to="/proker"
             className="pixel-action"
@@ -137,145 +95,75 @@ export function ProkerPage() {
           <ProkerStatusBadge status={detail.status} />
         </div>
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <div className="pixel-panel pixel-arrive lg:col-span-8" data-tone={divisi?.warna_kartu}>
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+          <article className="pixel-panel pixel-arrive lg:col-span-8" data-tone={divisi?.warna_kartu}>
             <PixelBar icon={CalendarIcon}>{divisi?.nama ?? "Program kerja"}</PixelBar>
             <div className="pixel-content">
-              <h1 className="portal-page-title mt-3">
+              <h1 className="pixel-heading mt-1 text-2xl leading-tight sm:text-4xl">
                 {detail.judul}
               </h1>
-              <p className="mt-4 whitespace-pre-wrap break-words leading-relaxed text-ink">
-                {detail.deskripsi || detail.tujuan}
-              </p>
 
-              <div className="mt-5 grid grid-cols-2 gap-3 rounded-2xl bg-white p-4 text-xs ink-border sm:grid-cols-4">
-                <div>
-                  <span className="text-[#3B4E73]">PIC</span>
-                  <p className="mt-0.5 font-bold text-[#0B1938]">{detail.pic}</p>
-                </div>
-                <div>
-                  <span className="text-[#3B4E73]">Jadwal</span>
-                  <p className="mt-0.5 font-bold text-[#0B1938]">
-                    {formatTanggal(detail.tanggal_mulai)}
+              <section className="mt-6" aria-labelledby="judul-deskripsi-proker">
+                <h2 id="judul-deskripsi-proker" className="pixel-heading text-lg">
+                  Deskripsi
+                </h2>
+                <p className="mt-2 whitespace-pre-wrap break-words leading-relaxed text-ink">
+                  {detail.deskripsi || "Belum ada deskripsi untuk program kerja ini."}
+                </p>
+              </section>
+
+              {detail.tujuan && (
+                <section className="mt-5" aria-labelledby="judul-tujuan-proker">
+                  <h2 id="judul-tujuan-proker" className="pixel-heading text-lg">
+                    Tujuan
+                  </h2>
+                  <p className="mt-2 whitespace-pre-wrap break-words leading-relaxed text-ink">
+                    {detail.tujuan}
                   </p>
-                </div>
-                <div>
-                  <span className="text-[#3B4E73]">Progres</span>
-                  <p className="mt-0.5 font-bold text-[#0B1938]">
-                    {detail.tahap_selesai}/{detail.total_tahap} tahap ({detail.progres}%)
+                </section>
+              )}
+
+              {detail.target_peserta && (
+                <section className="mt-5" aria-labelledby="judul-target-proker">
+                  <h2 id="judul-target-proker" className="pixel-heading text-lg">
+                    Target peserta
+                  </h2>
+                  <p className="mt-2 whitespace-pre-wrap break-words leading-relaxed text-ink">
+                    {detail.target_peserta}
                   </p>
-                </div>
-                <div>
-                  <span className="text-[#3B4E73]">Realisasi Kas</span>
-                  <p className="mt-0.5 font-bold text-[#026E9C]">
-                    {budget ? formatRupiah(budget.realisasi) : "Rp 0"}
+                </section>
+              )}
+
+              {detail.hasil_kegiatan && (
+                <section className="mt-5" aria-labelledby="judul-hasil-proker">
+                  <h2 id="judul-hasil-proker" className="pixel-heading text-lg">
+                    Hasil kegiatan
+                  </h2>
+                  <p className="mt-2 whitespace-pre-wrap break-words leading-relaxed text-ink">
+                    {detail.hasil_kegiatan}
                   </p>
-                </div>
-              </div>
+                </section>
+              )}
             </div>
-          </div>
+          </article>
 
           <aside className="pixel-panel pixel-arrive lg:col-span-4" data-tone="amber">
-            <PixelBar icon={Ticket}>Daftar kegiatan ({prokerRegistrations})</PixelBar>
-
-            <form onSubmit={handleRegistrationSubmit} aria-busy={isRegistering} aria-describedby={regError ? "event-registration-error" : undefined} className="pixel-form">
-              <fieldset disabled={isRegistering} className="min-w-0 space-y-3">
-                <div>
-                  <label htmlFor="reg-nama" className="block text-xs font-semibold">
-                    Nama Lengkap
-                  </label>
-                  <input
-                    id="reg-nama"
-                    type="text"
-                    value={regNama}
-                    onChange={(e) => setRegNama(e.target.value)}
-                    placeholder="Nama Anda"
-                    className="mt-1 w-full min-h-[40px] rounded-xl bg-white px-3 py-1.5 text-xs text-[#0B1938] ink-border"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label htmlFor="reg-nrp" className="block text-xs font-semibold">
-                      NRP
-                    </label>
-                    <input
-                      id="reg-nrp"
-                      type="text"
-                      value={regNrp}
-                      onChange={(e) => setRegNrp(e.target.value)}
-                      placeholder="31255000XX"
-                      className="mt-1 w-full min-h-[40px] rounded-xl bg-white px-3 py-1.5 text-xs text-[#0B1938] ink-border"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="reg-peran" className="block text-xs font-semibold">
-                      Peran
-                    </label>
-                    <select
-                      id="reg-peran"
-                      value={regPeran}
-                      onChange={(e) =>
-                        setRegPeran(e.target.value as "Peserta" | "Panitia")
-                      }
-                      className="mt-1 w-full min-h-[40px] rounded-xl bg-white px-2.5 py-1.5 text-xs font-bold text-[#0B1938] ink-border"
-                    >
-                      <option value="Peserta">Peserta</option>
-                      <option value="Panitia">Panitia</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="reg-prodi" className="block text-xs font-semibold">
-                    Program Studi
-                  </label>
-                  <select
-                    id="reg-prodi"
-                    value={regProdi}
-                    onChange={(e) => setRegProdi(e.target.value as ProdiLamongan)}
-                    className="mt-1 w-full min-h-[40px] rounded-xl bg-white px-3 py-1.5 text-xs font-bold text-[#0B1938] ink-border"
-                  >
-                    <option value="Teknik Informatika">Teknik Informatika</option>
-                    <option value="Multimedia Broadcasting">
-                      Multimedia Broadcasting
-                    </option>
-                  </select>
-                </div>
-
-                <div>
-                  <label htmlFor="reg-kontak" className="block text-xs font-semibold">
-                    Kontak Email / WA
-                  </label>
-                  <input
-                    id="reg-kontak"
-                    type="text"
-                    value={regKontak}
-                    onChange={(e) => setRegKontak(e.target.value)}
-                    placeholder="email@student.pens.ac.id"
-                    className="mt-1 w-full min-h-[40px] rounded-xl bg-white px-3 py-1.5 text-xs text-[#0B1938] ink-border"
-                  />
-                </div>
-
-                {regError && (
-                  <p id="event-registration-error" role="alert" className="rounded-lg bg-[#FEE2E2] p-2 text-xs font-bold text-[#0B1938]">
-                    {regError}
-                  </p>
-                )}
-                {regSuccess && (
-                  <p role="status" aria-atomic="true" className="rounded-lg bg-[#CCF2EA] p-2 text-xs font-bold text-[#0B1938]">
-                    {regSuccess}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  className="pixel-action w-full"
-                >
-                  {isRegistering ? "Menyimpan pendaftaran…" : "Daftar Sekarang"}
-                </button>
-              </fieldset>
-            </form>
+            <PixelBar icon={Info}>Informasi kegiatan</PixelBar>
+            <dl className="pixel-content space-y-4 text-sm">
+              <InfoRow label="PIC">{detail.pic}</InfoRow>
+              <InfoRow label="Pelaksanaan">
+                {formatTanggal(detail.tanggal_mulai)} – {formatTanggal(detail.tanggal_selesai)}
+              </InfoRow>
+              <InfoRow label="Divisi">{divisi?.nama ?? "HIMAKALA"}</InfoRow>
+              <InfoRow label="Realisasi kas">
+                <span className="text-[#026E9C]">
+                  {budget ? formatRupiah(budget.realisasi) : "Rp 0"}
+                </span>
+              </InfoRow>
+              <InfoRow label="Terakhir diperbarui">
+                {formatTanggal(detail.terakhir_diperbarui)}
+              </InfoRow>
+            </dl>
           </aside>
         </div>
       </div>
@@ -298,7 +186,7 @@ export function ProkerPage() {
     <div className="pixel-page space-y-7">
       <PixelIntro
         title="Katalog program kerja"
-        description="Cari kegiatan per divisi, cek progresnya, atau lihat jadwal di linimasa."
+        description="Cari kegiatan per divisi atau lihat jadwal di linimasa."
         image={prokerArt}
       />
 
@@ -376,13 +264,12 @@ export function ProkerPage() {
                   </div>
                   <div className="pixel-card-body">
                     <h2 className="pixel-panel-title">{item.judul}</h2>
+                    {(item.deskripsi || item.tujuan) && (
+                      <p className="mt-2 line-clamp-3 text-sm text-muted">
+                        {item.deskripsi || item.tujuan}
+                      </p>
+                    )}
                     <div className="mt-auto w-full">
-                      <div className="mb-1.5 flex justify-between gap-2 text-sm font-semibold">
-                        <span>Progres</span><span>{item.tahap_selesai}/{item.total_tahap} tahap</span>
-                      </div>
-                      <div className="pixel-meter" role="progressbar" aria-label={`Progres ${item.judul}`} aria-valuenow={item.progres} aria-valuemin={0} aria-valuemax={100}>
-                        <span style={{ width: `${item.progres}%` }} />
-                      </div>
                       <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <InitialAvatar name={item.pic} bg="bg-white" />
@@ -418,6 +305,11 @@ export function ProkerPage() {
                       <p className="text-xs text-[#3B4E73]">
                         {formatTanggal(item.tanggal_mulai)} · {item.pic}
                       </p>
+                      {(item.deskripsi || item.tujuan) && (
+                        <p className="mt-1 line-clamp-2 max-w-prose text-xs text-muted">
+                          {item.deskripsi || item.tujuan}
+                        </p>
+                      )}
                     </div>
                     <ProkerStatusBadge status={item.status} />
                   </div>

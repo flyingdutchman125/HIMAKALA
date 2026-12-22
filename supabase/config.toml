@@ -1,5 +1,13 @@
 project_id = "HIMAKALA"
 
+[auth]
+site_url = "https://himakala.pens.ac.id"
+additional_redirect_urls = [
+  "https://himakala.pens.ac.id/reset-password",
+  "http://localhost:5173/reset-password",
+  "http://127.0.0.1:5173/reset-password",
+]
+
 [functions.member-auth]
 # NRP login is public. The create-member operation validates its bearer
 # token and checks the caller's active role before using Auth Admin.

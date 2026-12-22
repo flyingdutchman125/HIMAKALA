@@ -115,6 +115,27 @@ export function isValidNoWa(noWa: string): boolean {
 }
 
 /**
+ * Normalisasi kata unik keamanan: trim, huruf kecil, spasi ganda dirapikan.
+ */
+export function normalizeKataUnik(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/**
+ * Validasi kata unik keamanan pribadi: 6 s.d. 64 karakter, memuat huruf,
+ * hanya huruf/angka/spasi/titik/garis bawah/strip.
+ */
+export function isValidKataUnik(value: string): boolean {
+  const clean = normalizeKataUnik(value);
+  return (
+    clean.length >= 6 &&
+    clean.length <= 64 &&
+    /^[a-z0-9 ._-]+$/.test(clean) &&
+    /[a-z]/.test(clean)
+  );
+}
+
+/**
  * Deteksi otomatis Program Studi PSDKU Lamongan dari subdomain email kampus
  */
 export function detectProdiFromEmail(email: string): ProdiLamongan {
@@ -136,4 +157,40 @@ export function formatNameFromCampusEmail(email: string): string {
     .split(/\s+/)
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
     .join(" ");
+}
+
+/**
+ * Menyusun daftar menjadi baris piramida: baris teratas paling sedikit,
+ * makin ke bawah makin lebar. Sisa anggota digabung ke baris terakhir agar
+ * tidak ada baris yang hanya berisi satu orang di dasar.
+ */
+export function buildPyramidRows<T>(items: T[]): T[][] {
+  const rows: T[][] = [];
+  let index = 0;
+  let size = 1;
+  while (index < items.length) {
+    const remaining = items.length - index;
+    if (remaining <= size + Math.floor(size / 2)) {
+      rows.push(items.slice(index));
+      break;
+    }
+    rows.push(items.slice(index, index + size));
+    index += size;
+    size += 1;
+  }
+  return rows;
+}
+
+/**
+ * Urutan jabatan kepengurusan untuk formasi piramida:
+ * Ketua > Wakil Ketua > Sekretaris/Bendahara > Staff Ahli > Staff Muda.
+ */
+export function pengurusJabatanRank(jabatan: string): number {
+  const value = jabatan.trim().toLowerCase();
+  if (value.includes("wakil")) return 1;
+  if (value.includes("ketua")) return 0;
+  if (value.includes("sekretaris") || value.includes("bendahara")) return 2;
+  if (value.includes("staff ahli") || value.includes("staf ahli")) return 3;
+  if (value.includes("staff muda") || value.includes("staf muda")) return 4;
+  return 5;
 }
