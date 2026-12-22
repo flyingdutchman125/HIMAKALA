@@ -134,13 +134,13 @@ $$;
 SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',true);
 SELECT set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000002","role":"authenticated"}',true);
 DO $$
-DECLARE division uuid := (SELECT id FROM public.divisi WHERE slug = 'luar-negeri');
+DECLARE division uuid := (SELECT id FROM public.divisi WHERE slug = 'bph');
 DECLARE period uuid := (SELECT id FROM public.periode WHERE status_aktif LIMIT 1);
 BEGIN
   UPDATE public.dokumen SET visibilitas = 'publik' WHERE nomor_dokumen = 'TEST/01';
   IF NOT FOUND THEN RAISE EXCEPTION 'Sekretaris tidak dapat mengelola dokumen'; END IF;
   PERFORM public.himakala_manage_member('00000000-0000-4000-8000-000000000006',
-    'angkat','pengurus_divisi',division,period,'Pengurus sintetis','Teknik Informatika');
+    'angkat','bendahara',division,period,'Pengurus sintetis','Teknik Informatika');
   IF NOT EXISTS (SELECT 1 FROM public.pengurus WHERE id_pengguna = '00000000-0000-4000-8000-000000000006')
     THEN RAISE EXCEPTION 'Struktur pengurus belum tersimpan'; END IF;
   BEGIN
@@ -214,6 +214,7 @@ WHERE id='00000000-0000-4000-8000-000000000006';
 
 SET LOCAL ROLE anon;
 SELECT pg_temp.expect_denied('anon membaca profil','SELECT id FROM public.pengguna',true);
+SELECT pg_temp.expect_denied('anon membaca calon staf','SELECT id FROM public.himakala_division_staff_candidates()',true);
 SELECT pg_temp.expect_denied('anon membaca pendaftar','SELECT id FROM public.pendaftaran',true);
 SELECT pg_temp.expect_denied('anon membaca aspirasi','SELECT id FROM public.aspirasi',true);
 SELECT pg_temp.expect_denied('anon dapat menyetujui proker',
@@ -304,6 +305,69 @@ $$;
 
 \echo Matriks penolakan peran selesai
 
+DO $$
+DECLARE
+  chair constant uuid := '00000000-0000-4000-8000-000000000001';
+  secretary constant uuid := '00000000-0000-4000-8000-000000000002';
+  head constant uuid := '00000000-0000-4000-8000-000000000004';
+  staff constant uuid := '00000000-0000-4000-8000-000000000005';
+  candidate constant uuid := '00000000-0000-4000-8000-000000000006';
+  inactive_candidate constant uuid := '00000000-0000-4000-8000-000000000007';
+  other_staff constant uuid := '00000000-0000-4000-8000-000000000008';
+  division uuid := (SELECT id FROM public.divisi WHERE slug = 'luar-negeri');
+  other_division uuid := (SELECT id FROM public.divisi WHERE slug = 'medinfo');
+  period uuid := (SELECT id FROM public.periode WHERE status_aktif LIMIT 1);
+  actor uuid;
+  blocked_role public.peran_pengguna;
+BEGIN
+  FOREACH actor IN ARRAY ARRAY[secretary, staff, candidate, inactive_candidate] LOOP
+    PERFORM set_config('request.jwt.claim.sub', actor::text, true);
+    PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', actor, 'role', 'authenticated')::text, true);
+    IF EXISTS (SELECT 1 FROM public.himakala_division_staff_candidates()) THEN
+      RAISE EXCEPTION 'Daftar calon staf terbaca oleh peran yang salah';
+    END IF;
+    FOREACH blocked_role IN ARRAY ARRAY['ketua_divisi','pengurus_divisi']::public.peran_pengguna[] LOOP
+      PERFORM pg_temp.expect_denied('pengangkatan divisi tanpa wewenang', format(
+        'SELECT public.himakala_manage_member(%L,''angkat'',%L,%L,%L,''Staf'',''Teknik Informatika'')',
+        candidate, blocked_role, division, period),true);
+    END LOOP;
+  END LOOP;
+
+  PERFORM set_config('request.jwt.claim.sub', chair::text, true);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', chair, 'role', 'authenticated')::text, true);
+  PERFORM public.himakala_manage_member(staff,'angkat','ketua_divisi',division,period,'Ketua sintetis','Teknik Informatika');
+  PERFORM public.himakala_manage_member(other_staff,'angkat','pengurus_divisi',other_division,period,'Staf sintetis','Teknik Informatika');
+  IF NOT EXISTS (SELECT 1 FROM public.pengguna WHERE id = staff AND peran = 'ketua_divisi' AND id_divisi = division)
+     OR NOT EXISTS (SELECT 1 FROM public.pengurus WHERE id_pengguna = other_staff AND id_divisi = other_division)
+  THEN RAISE EXCEPTION 'Pengangkatan oleh Ketua HIMAKALA belum tersimpan'; END IF;
+
+  PERFORM set_config('request.jwt.claim.sub', head::text, true);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', head, 'role', 'authenticated')::text, true);
+  IF NOT EXISTS (SELECT 1 FROM public.himakala_division_staff_candidates() WHERE id = candidate)
+     OR EXISTS (SELECT 1 FROM public.himakala_division_staff_candidates() WHERE id IN (staff, inactive_candidate, other_staff))
+     OR EXISTS (SELECT 1 FROM public.pengguna WHERE id = candidate)
+  THEN RAISE EXCEPTION 'Visibilitas calon staf tidak sesuai'; END IF;
+  PERFORM pg_temp.expect_denied('ketua divisi mengangkat ketua', format(
+    'SELECT public.himakala_manage_member(%L,''angkat'',''ketua_divisi'',%L,%L,''Ketua'',''Teknik Informatika'')',
+    candidate, division, period),true);
+  PERFORM pg_temp.expect_denied('ketua divisi mengangkat lintas divisi', format(
+    'SELECT public.himakala_manage_member(%L,''angkat'',''pengurus_divisi'',%L,%L,''Staf'',''Teknik Informatika'')',
+    candidate, other_division, period),true);
+  PERFORM pg_temp.expect_denied('ketua divisi menarik staf divisi lain', format(
+    'SELECT public.himakala_manage_member(%L,''angkat'',''pengurus_divisi'',%L,%L,''Staf'',''Teknik Informatika'')',
+    other_staff, division, period),true);
+  PERFORM pg_temp.expect_denied('ketua divisi mengangkat anggota nonaktif', format(
+    'SELECT public.himakala_manage_member(%L,''angkat'',''pengurus_divisi'',%L,%L,''Staf'',''Teknik Informatika'')',
+    inactive_candidate, division, period),true);
+  PERFORM public.himakala_manage_member(candidate,'angkat','pengurus_divisi',division,period,'Staf sintetis','Teknik Informatika');
+  IF NOT EXISTS (SELECT 1 FROM public.pengurus WHERE id_pengguna = candidate AND id_divisi = division AND id_periode = period)
+     OR EXISTS (SELECT 1 FROM public.himakala_division_staff_candidates() WHERE id = candidate)
+  THEN RAISE EXCEPTION 'Pengangkatan staf oleh ketua divisi belum tersimpan'; END IF;
+END;
+$$;
+
+\echo Alur pengangkatan pengurus selesai
+
 -- Keep these checks last so a catalog regression does not mask the role audit.
 SET LOCAL ROLE anon;
 SELECT set_config('himakala_test.published_without_backup',
@@ -351,4 +415,85 @@ BEGIN
 END;
 $$;
 
+RESET ROLE;
+INSERT INTO auth.users(id,email,email_confirmed_at) VALUES
+  ('00000000-0000-4000-8000-000000000010','web-admin@example.invalid',now());
+INSERT INTO public.pengguna(id,auth_user_id,nama,email,peran)
+VALUES ('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000010',
+  'Admin Web sintetis','web-admin@example.invalid','admin_web');
+UPDATE auth.users SET email_confirmed_at = now() WHERE id = '00000000-0000-4000-8000-000000000006';
+
+SET LOCAL ROLE anon;
+SELECT pg_temp.expect_denied('anon mengubah pengaturan',
+  'SELECT public.himakala_update_web_settings(''Portal Uji'',''Pengumuman'')',true);
+SELECT pg_temp.expect_denied('anon mengangkat Ketua',
+  'SELECT public.himakala_appoint_chair(''00000000-0000-4000-8000-000000000006'')',true);
+
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE
+  old_chair constant uuid := '00000000-0000-4000-8000-000000000001';
+  new_chair constant uuid := '00000000-0000-4000-8000-000000000006';
+  web_admin constant uuid := '00000000-0000-4000-8000-000000000010';
+  actor uuid;
+  bph uuid := (SELECT id FROM public.divisi WHERE slug = 'bph');
+  period uuid := (SELECT id FROM public.periode WHERE status_aktif);
+BEGIN
+  FOREACH actor IN ARRAY ARRAY[old_chair,'00000000-0000-4000-8000-000000000002'::uuid,
+    '00000000-0000-4000-8000-000000000004'::uuid,new_chair] LOOP
+    PERFORM set_config('request.jwt.claim.sub',actor::text,true);
+    PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',actor,'role','authenticated')::text,true);
+    PERFORM pg_temp.expect_denied('pengangkatan Ketua tanpa wewenang', format('SELECT public.himakala_appoint_chair(%L)',new_chair),true);
+    PERFORM pg_temp.expect_denied('ubah pengaturan tanpa wewenang','SELECT public.himakala_update_web_settings(''A'','''')',true);
+    PERFORM pg_temp.expect_denied('pengangkatan Ketua melalui alur lama',format(
+      'SELECT public.himakala_manage_member(%L,''angkat'',''ketua_himakala'',%L,%L,''Ketua'',''Teknik Informatika'')',
+      new_chair,bph,period),true);
+    IF EXISTS (SELECT 1 FROM public.himakala_chair_candidates()) OR EXISTS (SELECT 1 FROM public.pengguna WHERE id=web_admin)
+    THEN RAISE EXCEPTION 'Data Admin Web atau daftar calon Ketua terbuka'; END IF;
+  END LOOP;
+  PERFORM set_config('request.jwt.claim.sub',old_chair::text,true);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',old_chair,'role','authenticated')::text,true);
+  PERFORM pg_temp.expect_denied('Ketua menghapus Admin Web',format('SELECT public.himakala_manage_member(%L,''hapus'')',web_admin),true);
+
+  PERFORM set_config('request.jwt.claim.sub',web_admin::text,true);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',web_admin,'role','authenticated')::text,true);
+  IF NOT EXISTS (SELECT 1 FROM public.himakala_chair_candidates() WHERE id = new_chair)
+    OR EXISTS (SELECT 1 FROM public.himakala_chair_candidates() WHERE id IN (old_chair,web_admin))
+    OR EXISTS (SELECT 1 FROM public.aspirasi)
+    OR EXISTS (SELECT 1 FROM public.dokumen WHERE visibilitas = 'internal')
+    OR EXISTS (SELECT 1 FROM public.anggaran WHERE status_persetujuan = 'draf')
+    OR EXISTS (SELECT 1 FROM public.log_aktivitas WHERE peran_pengguna <> 'admin_web')
+  THEN RAISE EXCEPTION 'Akses Admin Web melebihi kebutuhan teknis atau calon tidak tersedia'; END IF;
+  PERFORM pg_temp.expect_denied('Admin Web mengubah peran langsung',format(
+    'UPDATE public.pengguna SET peran=''ketua_himakala'' WHERE id=%L',new_chair),true);
+  PERFORM pg_temp.expect_denied('Admin Web mengelola anggota',format('SELECT public.himakala_manage_member(%L,''nonaktif'')',new_chair),true);
+  PERFORM pg_temp.expect_denied('Admin Web menyetujui proker',
+    'SELECT public.himakala_decide_program(''00000000-0000-4000-8000-000000000012'',true)',true);
+  PERFORM public.himakala_update_web_settings('Portal Uji','Pengumuman uji');
+  PERFORM public.himakala_appoint_chair(new_chair);
+  IF NOT EXISTS (SELECT 1 FROM public.log_aktivitas WHERE id_pengguna = web_admin AND aksi = 'ANGKAT_KETUA'
+    AND objek LIKE '%' || new_chair::text || '%' AND objek LIKE '%' || old_chair::text || '%')
+    OR NOT EXISTS (SELECT 1 FROM public.log_aktivitas WHERE id_pengguna = web_admin AND aksi = 'UBAH_PENGATURAN_WEB')
+    OR NOT EXISTS (SELECT 1 FROM public.pengurus WHERE id_pengguna = new_chair AND id_divisi = bph AND id_periode = period
+      AND jabatan = 'Ketua HIMAKALA')
+  THEN RAISE EXCEPTION 'Log atau struktur hasil pengangkatan belum tersimpan'; END IF;
+  PERFORM set_config('request.jwt.claim.sub',old_chair::text,true);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',old_chair,'role','authenticated')::text,true);
+  IF public.current_user_role() IS DISTINCT FROM 'anggota' THEN RAISE EXCEPTION 'Hak Ketua sebelumnya belum dicabut'; END IF;
+  PERFORM set_config('request.jwt.claim.sub',new_chair::text,true);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',new_chair,'role','authenticated')::text,true);
+  IF public.current_user_role() IS DISTINCT FROM 'ketua_himakala' OR public.current_user_division() IS DISTINCT FROM bph
+    OR (SELECT count(*) FROM public.pengguna WHERE peran = 'ketua_himakala') <> 1
+  THEN RAISE EXCEPTION 'Kewenangan Ketua baru tidak sesuai'; END IF;
+END;
+$$;
+
+SET LOCAL ROLE anon;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.himakala_web_settings WHERE nama_portal = 'Portal Uji' AND pengumuman = 'Pengumuman uji')
+  THEN RAISE EXCEPTION 'Pengaturan yang disimpan tidak dapat dibaca publik'; END IF;
+END;
+$$;
+\echo Alur Admin Web dan pergantian Ketua selesai
 ROLLBACK;

@@ -3,13 +3,14 @@ import { useSearchParams } from "react-router-dom";
 import { Check, Edit3, LockKeyhole, Plus, ShieldCheck, Trash2, X } from "lucide-react";
 import { useConfirmedSubmission } from "@/hooks/use-confirmed-submission";
 import { PixelBar } from "@/components/shared/PixelPanels";
+import { WebAdminPanel } from "@/pages/admin/WebAdminPanel";
 import { canCrudProkerWithoutPermission, formatRupiah, getRoleLabel } from "@/lib/utils";
 import { useHimakalaStore } from "@/services/himakala-store";
 import type {
   Berita,
   Divisi,
   KategoriDokumen,
-  PeranPengguna,
+  PeranPengurus,
   ProdiLamongan,
   Proker,
   StatusAspirasi,
@@ -111,6 +112,9 @@ export function AdminPanelPage() {
     members,
     newsList,
     users,
+    divisionStaffCandidates,
+    activePeriod,
+    dataView,
     currentUser,
     isKepengurusan,
     canManageMembership,
@@ -158,7 +162,7 @@ export function AdminPanelPage() {
   // State Pengangkatan Pengurus dari Anggota Aktif (Khusus Ketua & Sekretaris)
   const [selectedCandidateId, setSelectedCandidateId] = useState("");
   const [usrPeran, setUsrPeran] =
-    useState<Exclude<PeranPengguna, "anggota">>("pengurus_divisi");
+    useState<PeranPengurus | null>(null);
   const [memJabatan, setMemJabatan] = useState("");
   const [memProdi, setMemProdi] = useState<ProdiLamongan>("Teknik Informatika");
   const [memDivisi, setMemDivisi] = useState("div-bph");
@@ -202,6 +206,8 @@ export function AdminPanelPage() {
   const [feedbackBanner, setFeedbackBanner] = useState("");
 
   // Jika User Biasa (Anggota HIMAKALA) atau Tamu mengakses /admin -> Tampilkan Form Login Kepengurusan
+  if (currentUser?.peran === "admin_web") return <WebAdminPanel />;
+
   if (!isKepengurusan || !currentUser) {
     return (
       <div className="pixel-page pixel-admin">
@@ -307,10 +313,12 @@ export function AdminPanelPage() {
   const isBphFullProker =
     role === "ketua_himakala" || role === "sekretaris" || role === "bendahara";
   const isKetuaHima = role === "ketua_himakala";
+  const isDivisionChair = role === "ketua_divisi";
   const allowedTabs: AdminTab[] = ["proker"];
   if (isKetuaHima || role === "ketua_divisi") allowedTabs.push("izin");
   if (isKetuaHima || role === "bendahara") allowedTabs.push("keuangan");
   if (isKetuaHima || role === "sekretaris") allowedTabs.push("dokumen", "pengurus", "pengguna");
+  if (isDivisionChair) allowedTabs.push("pengurus");
   if (isKetuaHima || currentUser.divisi_slug === "medinfo") allowedTabs.push("berita");
   if (isKetuaHima || currentUser.divisi_slug === "dalam-negeri") allowedTabs.push("aspirasi");
   const activeTab = requestedTab && allowedTabs.includes(requestedTab) ? requestedTab : "proker";
@@ -337,9 +345,20 @@ export function AdminPanelPage() {
 
   const visibleProkers = filterProkerList(manageableProkers, divisions, prokerFilters);
   const visibleApprovals = filterProkerList(pendingApprovals, divisions, approvalFilters);
-  const activeCandidates = users.filter((user) => user.status === "aktif");
-  const candidateId = selectedCandidateId || activeCandidates[0]?.id || "";
-  const candidate = activeCandidates.find((user) => user.id === candidateId);
+  const activeCandidates = isDivisionChair ? divisionStaffCandidates : users.filter((user) =>
+    user.status === "aktif" && user.id !== currentUser.id && user.peran !== "ketua_himakala" && user.peran !== "admin_web");
+  const candidate = activeCandidates.find((user) => user.id === selectedCandidateId);
+  const appointmentRoles: PeranPengurus[] = isKetuaHima
+    ? ["ketua_divisi", "pengurus_divisi", "sekretaris", "bendahara"]
+    : isDivisionChair ? ["pengurus_divisi"] : ["sekretaris", "bendahara"];
+  const appointmentRole = usrPeran && appointmentRoles.includes(usrPeran) ? usrPeran : appointmentRoles[0];
+  const appointmentInBph = appointmentRole !== "ketua_divisi" && appointmentRole !== "pengurus_divisi";
+  const appointmentDivisionId = isDivisionChair
+    ? currentDivision?.id ?? ""
+    : appointmentInBph ? divisions.find((division) => division.slug === "bph")?.id ?? "" : resolvedMemDivisi;
+  const appointmentMembers = isDivisionChair ? members.filter((member) => member.id_divisi === currentDivision?.id) : members;
+  const candidateView = dataView(isDivisionChair ? "division_staff_candidates" : "pengguna");
+  const canAppointThisPeriod = !isDivisionChair || activePeriod.status_aktif;
 
   function startEditProker(p: Proker) {
     setEditingProkerId(p.id);
@@ -1081,19 +1100,17 @@ export function AdminPanelPage() {
         </div>
       )}
 
-      {/* TAB 5: ANGKAT PENGURUS 6 DIVISI DARI ANGGOTA AKTIF (KHUSUS KETUA & SEKRETARIS) */}
+      {/* TAB 5: PENGANGKATAN PENGURUS DARI ANGGOTA AKTIF */}
       {activeTab === "pengurus" && (
         <>
-          {!canManageMembership ? (
+          {!canManageMembership && !isDivisionChair ? (
             <div className="pixel-panel pixel-content pixel-arrive pixel-access-denied">
               <h2 className="pixel-panel-title flex items-start gap-2">
                 <LockKeyhole className="shrink-0" size={22} aria-hidden="true" />
-                Akses khusus Ketua HIMAKALA dan Sekretaris
+                Akses pengangkatan pengurus dibatasi
               </h2>
               <p className="mt-1 text-xs text-[#0B1938]">
-                Sesuai aturan organisasi, hanya Ketua HIMAKALA dan Sekretaris
-                yang dapat menambah anggota serta mengangkat Anggota Aktif
-                HIMAKALA menjadi Pengurus.
+                Gunakan akun dengan hak pengangkatan sesuai peran kepengurusan.
               </p>
             </div>
           ) : (
@@ -1102,7 +1119,7 @@ export function AdminPanelPage() {
                 onSubmit={async (e) => {
                   e.preventDefault();
                   setMemError("");
-                  if (!candidateId) {
+                  if (!candidate) {
                     setMemError(
                       "Pilih calon pengurus dari daftar Anggota Aktif HIMAKALA terlebih dahulu."
                     );
@@ -1113,9 +1130,9 @@ export function AdminPanelPage() {
                     return;
                   }
                   const res = await appointMemberAsPengurus({
-                    userId: candidateId,
-                    peran: usrPeran,
-                    id_divisi: resolvedMemDivisi,
+                    userId: candidate.id,
+                    peran: appointmentRole,
+                    id_divisi: appointmentDivisionId,
                     jabatan: memJabatan,
                     prodi: memProdi,
                   });
@@ -1123,6 +1140,7 @@ export function AdminPanelPage() {
                     setMemError(res.error || "Gagal mengangkat pengurus.");
                     return;
                   }
+                  setSelectedCandidateId("");
                   setMemJabatan("");
                   setFeedbackBanner(
                     "Anggota Aktif berhasil diangkat menjadi Pengurus HIMAKALA."
@@ -1131,13 +1149,14 @@ export function AdminPanelPage() {
                 className="ink-card space-y-3 bg-white p-5 lg:col-span-5"
               >
                 <h2 className="font-display text-base font-bold text-[#0B1938]">
-                  Angkat Pengurus dari Anggota Aktif
+                  {isDivisionChair ? "Angkat Staf Divisi" : "Angkat Pengurus dari Anggota Aktif"}
                 </h2>
                 <p className="rounded-xl bg-[#C8ECFA] p-3 text-xs font-medium text-[#0B1938] ink-border">
-                  <strong>Syarat Wajib Pengurus:</strong> Calon pengurus harus
-                  terdaftar sebagai{" "}
-                  <strong>Anggota Aktif HIMAKALA</strong> (memiliki NRP, No. WA,
-                  dan Email Kampus PENS).
+                  {isKetuaHima
+                    ? "Utamakan pengangkatan ketua divisi. Ketua HIMAKALA dapat membantu mengangkat staf bila diperlukan."
+                    : isDivisionChair
+                      ? "Bila diperlukan, pilih anggota aktif untuk menjadi staf di divisi Anda pada periode aktif."
+                      : "Pilih anggota aktif untuk jabatan Sekretaris atau Bendahara BPH."}
                 </p>
 
                 <div>
@@ -1149,26 +1168,36 @@ export function AdminPanelPage() {
                   </label>
                   <select
                     id="mem-kandidat"
-                    value={candidateId}
+                    value={candidate?.id ?? ""}
                     aria-describedby={candidate ? "mem-kandidat-detail" : undefined}
                     onChange={(e) => {
                       const uid = e.target.value;
                       setSelectedCandidateId(uid);
-                      const found = users.find((u) => u.id === uid);
-                      if (found?.prodi) setMemProdi(found.prodi);
+                      const found = activeCandidates.find((u) => u.id === uid);
+                      setMemProdi(found?.prodi ?? "Teknik Informatika");
                     }}
                     className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-1.5 text-xs font-bold text-[#0B1938] ink-border"
                   >
+                    <option value="" disabled>Pilih anggota aktif</option>
                     {activeCandidates.map((u) => (
                       <option key={u.id} value={u.id}>
-                        {u.nrp ? `${u.nrp} • ${u.nama}` : `${u.nama} • ${u.email}`}
+                          {u.nrp ? `${u.nrp} • ${u.nama}` : u.email ? `${u.nama} • ${u.email}` : u.nama}
                       </option>
                     ))}
                   </select>
                   {candidate && (
                     <p id="mem-kandidat-detail" className="mt-1 text-xs text-[#3B4E73] [overflow-wrap:anywhere]">
-                      {candidate.nama} • NRP {candidate.nrp || "-"} • {candidate.email}
+                      {candidate.nama} • NRP {candidate.nrp || "-"}{candidate.email && ` • ${candidate.email}`}
                     </p>
+                  )}
+                  {candidateView.state === "loading" && <p role="status" className="mt-1 text-xs">Memuat calon pengurus…</p>}
+                  {candidateView.state === "error" && (
+                    <p className="mt-1 text-xs">
+                      Daftar calon gagal dimuat. <button type="button" className="font-bold underline" onClick={candidateView.onRetry}>Coba lagi</button>
+                    </p>
+                  )}
+                  {candidateView.state === "normal" && activeCandidates.length === 0 && (
+                    <p className="mt-1 text-xs">Belum ada anggota aktif yang bisa dipilih.</p>
                   )}
                 </div>
 
@@ -1177,31 +1206,24 @@ export function AdminPanelPage() {
                     htmlFor="mem-peran"
                     className="block text-xs font-bold text-[#0B1938]"
                   >
-                    Role Kepengurusan (`peran_pengguna`)
+                    Peran Kepengurusan
                   </label>
                   <select
                     id="mem-peran"
-                    value={usrPeran}
+                    value={appointmentRole}
+                    disabled={isDivisionChair}
                     onChange={(e) =>
                       setUsrPeran(
-                        e.target.value as Exclude<PeranPengguna, "anggota">
+                        e.target.value as PeranPengurus
                       )
                     }
                     className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-1.5 text-xs font-bold text-[#0B1938] ink-border"
                   >
-                    <option value="pengurus_divisi">
-                      pengurus_divisi (Pengurus / Staf Divisi)
-                    </option>
-                    <option value="ketua_divisi">
-                      ketua_divisi (Ketua Divisi)
-                    </option>
-                    <option value="sekretaris">
-                      sekretaris (Sekretaris BPH)
-                    </option>
-                    <option value="bendahara">bendahara (Bendahara BPH)</option>
-                    <option value="ketua_himakala">
-                      ketua_himakala (Ketua HIMAKALA / Ketua BPH)
-                    </option>
+                    {appointmentRoles.map((item) => (
+                      <option key={item} value={item}>
+                        {item === "pengurus_divisi" && isKetuaHima ? "Staf Divisi (opsional)" : getRoleLabel(item)}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
@@ -1210,23 +1232,12 @@ export function AdminPanelPage() {
                     htmlFor="mem-divisi"
                     className="block text-xs font-bold text-[#0B1938]"
                   >
-                    Divisi Penempatan (6 Divisi)
+                    Divisi Penempatan
                   </label>
                   <select
                     id="mem-divisi"
-                    value={
-                      usrPeran === "ketua_himakala" ||
-                      usrPeran === "sekretaris" ||
-                      usrPeran === "bendahara"
-                        ? divisions.find((d) => d.slug === "bph")?.id ||
-                          resolvedMemDivisi
-                        : resolvedMemDivisi
-                    }
-                    disabled={
-                      usrPeran === "ketua_himakala" ||
-                      usrPeran === "sekretaris" ||
-                      usrPeran === "bendahara"
-                    }
+                    value={appointmentDivisionId}
+                    disabled={isDivisionChair || appointmentInBph}
                     onChange={(e) => setMemDivisi(e.target.value)}
                     className="mt-1 w-full min-h-[40px] rounded-xl bg-[#F5F8FC] px-3 py-1.5 text-xs font-bold text-[#0B1938] ink-border disabled:opacity-70"
                   >
@@ -1288,10 +1299,12 @@ export function AdminPanelPage() {
                     {memError}
                   </p>
                 )}
+                {!canAppointThisPeriod && <p className="text-xs">Pilih periode aktif untuk mengangkat staf.</p>}
 
                 <button
                   type="submit"
-                  className="w-full min-h-[40px] rounded-xl bg-[#026E9C] px-4 py-2 text-xs font-bold text-white ink-border hover:bg-[#01587E]"
+                  disabled={!candidate || !appointmentDivisionId || !canAppointThisPeriod || candidateView.state !== "normal"}
+                  className="w-full min-h-[40px] rounded-xl bg-[#026E9C] px-4 py-2 text-xs font-bold text-white ink-border hover:bg-[#01587E] disabled:opacity-60"
                 >
                   Tetapkan Sebagai Pengurus
                 </button>
@@ -1299,15 +1312,15 @@ export function AdminPanelPage() {
 
               <div className="ink-card space-y-2.5 bg-white p-5 lg:col-span-7">
                 <h2 className="font-display text-base font-bold text-[#0B1938]">
-                  Daftar Pengurus Terverifikasi ({members.length})
+                  Daftar Pengurus Terverifikasi ({appointmentMembers.length})
                 </h2>
-                {members.length === 0 ? (
+                {appointmentMembers.length === 0 ? (
                   <p className="rounded-xl bg-[#F5F8FC] p-6 text-center text-xs text-[#3B4E73] ink-border">
                     Belum ada pengurus yang diangkat pada struktur periode ini.
                     Pilih dari daftar Anggota Aktif di sebelah kiri.
                   </p>
                 ) : (
-                  members.map((m) => {
+                  appointmentMembers.map((m) => {
                     const div = divisions.find((d) => d.id === m.id_divisi);
                     return (
                       <div
@@ -1337,7 +1350,7 @@ export function AdminPanelPage() {
                             {m.no_wa ? ` • WA: ${m.no_wa}` : ""}
                           </p>
                         </div>
-                        <button
+                        {canManageMembership && <button
                           type="button"
                           onClick={async () => {
                             const removed = await deleteMember(m.id);
@@ -1346,7 +1359,7 @@ export function AdminPanelPage() {
                           className="rounded-xl bg-[#FEE2E2] px-2.5 py-1 text-xs font-bold text-[#0B1938] ink-border"
                         >
                           Berhentikan
-                        </button>
+                        </button>}
                       </div>
                     );
                   })

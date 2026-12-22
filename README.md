@@ -61,7 +61,7 @@
   <tr>
     <td width="50%" valign="top">
       <h3>⚡ Tata Kelola & Syarat Pengurus</h3>
-      <p>Hanya <strong>Ketua HIMAKALA</strong> dan <strong>Sekretaris BPH</strong> yang berwenang menambah anggota serta mengangkat pengurus. Syarat wajib menjadi pengurus adalah harus berstatus <strong>Anggota Aktif HIMAKALA</strong>.</p>
+      <p>Ketua HIMAKALA mengangkat ketua divisi. Ketua divisi dapat mengangkat staf di divisinya, dan Ketua HIMAKALA dapat membantu bila diperlukan. Calon pengurus harus berstatus <strong>Anggota Aktif HIMAKALA</strong>.</p>
     </td>
     <td width="50%" valign="top">
       <h3>⚖️ Alur Izin Program Kerja (Proker)</h3>
@@ -168,8 +168,8 @@ Autentikasi menggunakan kredensial **Email / NRP** dan **Password** tanpa dropdo
 | :--- | :--- | :--- | :--- | :--- |
 | **`anggota`** | - | **Hanya Baca**: Melihat katalog kegiatan & transparansi | Tidak Ada | Beranda, Program Kerja, Transparansi Kas & Dokumen, 6 Divisi, Berita, Aspirasi |
 | **`pengurus_divisi`** | Sesuai Divisi | **CRUD Atas Izin**: Perubahan proker masuk antrean `menunggu_izin_kabid` | Tidak Ada | Proker Divisi (Izin), Modul Divisi (Medinfo / PSDM / Dalam Negeri) |
-| **`ketua_divisi`** | Luar Negeri, Dalam Negeri, Medinfo, PSDM, RSTEK | **Bebas CRUD Mandiri** pada divisinya + **Memberi Izin / Menolak** pengajuan pengurus divisinya | Tidak Ada | CRUD Proker Divisi, Antrean Izin Divisi, Modul Divisi |
-| **`sekretaris`** | BPH | **Bebas CRUD Mandiri** tanpa izin siapapun | **Dapat Menambah Anggota & Mengangkat Pengurus** | CRUD Proker, Dokumen & SK, Anggota Aktif, Angkat Pengurus |
+| **`ketua_divisi`** | Luar Negeri, Dalam Negeri, Medinfo, PSDM, RSTEK | **Bebas CRUD Mandiri** pada divisinya + **Memberi Izin / Menolak** pengajuan pengurus divisinya | Dapat mengangkat staf divisinya pada periode aktif | CRUD Proker Divisi, Antrean Izin Divisi, Angkat Staf, Modul Divisi |
+| **`sekretaris`** | BPH | **Bebas CRUD Mandiri** tanpa izin siapapun | Dapat menambah anggota dan mengangkat Sekretaris atau Bendahara BPH | CRUD Proker, Dokumen & SK, Anggota Aktif, Angkat Pengurus |
 | **`bendahara`** | BPH | **Bebas CRUD Mandiri** tanpa izin siapapun | Tidak Ada | CRUD Proker, Manajemen Kas & Anggaran |
 | **`ketua_himakala`** | BPH (Ketua BPH) | **Akses Penuh (Full CRUD)** pada seluruh 6 divisi | **Dapat Menambah Anggota & Mengangkat Pengurus** | Semua modul kepengurusan, Izin 6 Divisi, Anggota Aktif, Angkat Pengurus |
 

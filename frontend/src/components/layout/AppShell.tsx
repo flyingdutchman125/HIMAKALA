@@ -8,9 +8,11 @@ import {
   FolderKanban,
   Menu,
   LogOut,
+  History,
   MessageSquarePlus,
   Newspaper,
   ShieldCheck,
+  Settings,
   Users,
   Wallet,
   X,
@@ -55,6 +57,7 @@ export function AppShell({
     loginWithCredentials,
     registerMemberAccount,
     logout,
+    webSettings,
   } = useHimakalaStore();
   const navigate = useNavigate();
   const location = useLocation();
@@ -155,6 +158,13 @@ export function AppShell({
     if (!currentUser || currentUser.peran === "anggota") return [];
 
     const role = currentUser.peran;
+    if (role === "admin_web") {
+      return [
+        { to: "/admin?tab=pengaturan-web", label: "Pengaturan Web", icon: Settings },
+        { to: "/admin?tab=angkat-ketua", label: "Angkat Ketua HIMAKALA", icon: Users },
+        { to: "/admin?tab=log-web", label: "Log Aktivitas", icon: History },
+      ];
+    }
     const divSlug = currentUser.divisi_slug || "bph";
     const divName = currentDivision?.nama || "BPH";
 
@@ -218,6 +228,7 @@ export function AppShell({
         icon: CheckSquare,
         badge: pendingCount,
       });
+      items.push({ to: "/admin?tab=pengurus", label: "Angkat Staf", icon: Users });
     }
 
     // Fungsi spesifik tiap divisi (Penambahan anggota & pengurus hanya oleh Ketua & Sekretaris):
@@ -240,7 +251,7 @@ export function AppShell({
 
   const divisionMenus = getDivisionMenus();
   const activeAdminMenu = divisionMenus.find(({ to }) => to === routePath ||
-    (routePath === "/admin" && to === "/admin?tab=proker"));
+    (routePath === "/admin" && to === `/admin?tab=${currentUser?.peran === "admin_web" ? "pengaturan-web" : "proker"}`));
   const ActiveAdminIcon = activeAdminMenu?.icon ?? Menu;
 
   function closeAdminMenu() {
@@ -261,7 +272,9 @@ export function AppShell({
       closeAuth();
       setLoginEmail("");
       setLoginPassword("");
-      if (res.user && res.user.peran !== "anggota") {
+      if (res.user?.peran === "admin_web") {
+        navigate("/admin?tab=pengaturan-web");
+      } else if (res.user && res.user.peran !== "anggota") {
         navigate("/admin?tab=proker");
       } else {
         navigate("/");
@@ -319,10 +332,10 @@ export function AppShell({
         }}
       >
         <div className="portal-container portal-header-row">
-          <Link to="/" onClick={() => setMenuOpen(false)} className="portal-brand">
-            <img src={himakalaLogo} alt="" width="48" height="48" />
-            <span>
-              <strong>HIMAKALA</strong>
+          <Link to="/" onClick={() => setMenuOpen(false)} className={cn("portal-brand", webSettings.nama_portal !== "HIMAKALA" && "min-w-0 shrink")}>
+            <img src={himakalaLogo} alt="" width="48" height="48" className="shrink-0" />
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              <strong>{webSettings.nama_portal}</strong>
               <small>PENS PSDKU Lamongan</small>
             </span>
           </Link>
@@ -341,7 +354,7 @@ export function AppShell({
           </nav>
 
           <div className="portal-actions">
-            {isKepengurusan && (
+            {(isKepengurusan || currentUser?.peran === "admin_web") && (
               <Link to="/admin" className="portal-button portal-button-primary">
                 Panel <ArrowUpRight size={16} aria-hidden="true" />
               </Link>
@@ -437,6 +450,11 @@ export function AppShell({
         tabIndex={-1}
         className={isHome ? undefined : cn("portal-container portal-inner", !isAdminPage && "portal-public-content")}
       >
+        {!isAdminPage && webSettings.pengumuman && (
+          <aside aria-label="Pengumuman web" className="portal-container py-3 text-sm font-semibold text-ink [overflow-wrap:anywhere]">
+            {webSettings.pengumuman}
+          </aside>
+        )}
         {registrationNotice && currentUser && (
           <div role="status" aria-atomic="true" className="portal-container mb-4 mt-4 flex items-center justify-between gap-3 border border-ink bg-pastel-mint p-3 text-sm">
             <span>{registrationNotice}</span>
@@ -453,7 +471,7 @@ export function AppShell({
           <div>
             <Link to="/" className="portal-brand">
               <img src={himakalaLogo} alt="" width="48" height="48" />
-              <span><strong>HIMAKALA</strong><small>PENS PSDKU Lamongan</small></span>
+              <span className="min-w-0 [overflow-wrap:anywhere]"><strong>{webSettings.nama_portal}</strong><small>PENS PSDKU Lamongan</small></span>
             </Link>
             <p className="mt-4 max-w-xs text-sm text-shellMuted">
               Himpunan Mahasiswa PSDKU Lamongan, Politeknik Elektronika Negeri Surabaya.

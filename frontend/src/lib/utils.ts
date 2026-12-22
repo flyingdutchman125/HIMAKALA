@@ -66,6 +66,7 @@ export function getRoleLabel(role: PeranPengguna): string {
     sekretaris: "Sekretaris (BPH)",
     bendahara: "Bendahara (BPH)",
     ketua_himakala: "Ketua HIMAKALA (Ketua BPH)",
+    admin_web: "Admin Web",
   };
   return map[role];
 }
@@ -80,8 +81,7 @@ export function canCrudProkerWithoutPermission(role: PeranPengguna): boolean {
 }
 
 /**
- * Hanya Ketua HIMAKALA dan Sekretaris yang dapat menambah anggota
- * serta mengangkat Anggota Aktif HIMAKALA menjadi Pengurus.
+ * Akses pengelolaan akun anggota untuk Ketua HIMAKALA dan Sekretaris.
  */
 export function canManageMembersAndPengurus(
   role?: PeranPengguna | null

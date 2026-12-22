@@ -1,6 +1,6 @@
 # Tes Auth dan RLS
 
-Jalankan pada database Supabase lokal yang khusus dipakai untuk tes. Terapkan skema dasar, migrasi 04, migrasi katalog proker, dan migrasi perbaikan ID publikasi terlebih dahulu. Dari root proyek, gunakan URL PostgreSQL lokal yang disediakan oleh Supabase CLI.
+Jalankan pada database Supabase lokal yang khusus dipakai untuk tes. Terapkan skema dasar, migrasi 04, dan seluruh migrasi di `supabase/migrations` sesuai urutannya. Dari root proyek, gunakan URL PostgreSQL lokal yang disediakan oleh Supabase CLI.
 
 ```bash
 psql "$HIMAKALA_TEST_DB_URL" -X -v ON_ERROR_STOP=1 -f backend/tests/rls_and_constraints.test.sql

@@ -29,20 +29,20 @@ Mahasiswa PSDKU Lamongan PENS dapat mendaftar langsung sebagai **Anggota Aktif H
 | Peran (`peran_pengguna`) | Divisi | Hak CRUD Proker | Hak Kelola Anggota & Pengurus | Menu Sidebar yang Muncul |
 | :--- | :--- | :--- | :--- | :--- |
 | **Anggota (`anggota`)** | - | Tidak bisa mengedit (Hanya melihat web) | Tidak ada | `Beranda`, `Program Kerja`, `Kas & Dokumen`, `6 Divisi`, `Berita`, `Aspirasi` |
+| **Admin Web (`admin_web`)** | - | Tidak ada | Menetapkan Ketua HIMAKALA | `Pengaturan Web`, `Angkat Ketua HIMAKALA`, `Log Aktivitas` |
 | **Ketua HIMAKALA (`ketua_himakala`)** | **BPH** (Ketua BPH) | **Bebas CRUD Tanpa Izin** untuk seluruh 6 divisi | **Dapat menambah Anggota & mengangkat Pengurus** | `Proker 6 Divisi`, `Izin Proker`, `Kas & Anggaran`, `Dokumen & SK`, `Angkat Pengurus`, `Anggota Aktif`, `Berita Medinfo`, `Aspirasi Anggota` |
-| **Sekretaris (`sekretaris`)** | **BPH** | **Bebas CRUD Tanpa Izin** | **Dapat menambah Anggota & mengangkat Pengurus** | `CRUD Proker`, `Dokumen & SK`, `Angkat Pengurus`, `Anggota Aktif` |
+| **Sekretaris (`sekretaris`)** | **BPH** | **Bebas CRUD Tanpa Izin** | Dapat menambah anggota dan mengangkat Sekretaris atau Bendahara BPH | `CRUD Proker`, `Dokumen & SK`, `Angkat Pengurus`, `Anggota Aktif` |
 | **Bendahara (`bendahara`)** | **BPH** | **Bebas CRUD Tanpa Izin** | Tidak ada | `CRUD Proker`, `Kas & Anggaran` |
-| **Ketua Divisi (`ketua_divisi`)** | **Luar Negeri, Dalam Negeri, Media dan Informasi, PSDM, RSTEK** | **Bebas CRUD Tanpa Izin** untuk divisinya + **Memberi Izin** pengajuan pengurus divisinya | Tidak ada | `CRUD Proker <Divisi>`, `Izin <Divisi>`, serta menu fungsional divisinya |
+| **Ketua Divisi (`ketua_divisi`)** | **Luar Negeri, Dalam Negeri, Media dan Informasi, PSDM, RSTEK** | **Bebas CRUD Tanpa Izin** untuk divisinya + **Memberi Izin** pengajuan pengurus divisinya | Dapat mengangkat staf divisinya pada periode aktif | `CRUD Proker <Divisi>`, `Izin <Divisi>`, `Angkat Staf`, serta menu fungsional divisinya |
 | **Pengurus Divisi (`pengurus_divisi`)** | **BPH, Luar Negeri, Dalam Negeri, Media dan Informasi, PSDM, RSTEK** | **CRUD Atas Izin Ketua Divisi** (`menunggu_izin_kabid`) | Tidak ada | `Proker <Divisi> (Izin)`, serta menu fungsional divisinya |
 
 ---
 
 ## 3. Syarat & Alur Pengangkatan Pengurus HIMAKALA
 
-1. **Hanya Ketua HIMAKALA dan Sekretaris BPH yang Berwenang**:
-   - Hanya akun dengan role `ketua_himakala` dan `sekretaris` yang memiliki akses ke menu **Anggota Aktif** (`/admin?tab=pengguna`) dan **Angkat Pengurus** (`/admin?tab=pengurus`).
-   - Role lain (`bendahara`, `ketua_divisi`, `pengurus_divisi`) tidak dapat menambah anggota maupun mengangkat pengurus.
-2. **Syarat Wajib Menjadi Pengurus Adalah Anggota Aktif HIMAKALA**:
-   - Calon pengurus **wajib terdaftar lebih dulu sebagai Anggota Aktif HIMAKALA** (`status_aktif = true`, memiliki NRP, No. WA, dan Email Kampus).
-   - Pada menu **Angkat Pengurus** (`/admin?tab=pengurus`), Ketua HIMAKALA atau Sekretaris memilih kandidat dari daftar **Anggota Aktif HIMAKALA**, menentukan `peran_pengguna`, memilih **Divisi**, dan mengisi **Nama Jabatan Struktur** (contoh: *Kadiv RSTEK* atau *Staf PSDM*).
-   - Jika status keanggotaan seseorang dinonaktifkan (`nonaktif`) pada menu **Anggota Aktif**, maka jabatan kepengurusannya otomatis dicabut dan perannya dikembalikan menjadi `anggota`.
+Admin Web menetapkan Ketua HIMAKALA dari anggota aktif dengan email terkonfirmasi dan program studi yang tercatat. Penetapan berlaku untuk periode aktif. Ketua sebelumnya kembali menjadi anggota dan riwayat kepengurusan periode terdahulu tetap tersimpan. Identitas pelaksana, Ketua lama, Ketua baru, dan periode dicatat di **Log Aktivitas**.
+
+1. Ketua HIMAKALA atau Sekretaris menambah calon melalui **Anggota Aktif**. Calon harus terdaftar dan berstatus aktif.
+2. Ketua HIMAKALA memilih **Ketua Divisi** di menu **Angkat Pengurus**, memilih calon dan divisinya, lalu mengisi jabatan. Opsi **Staf Divisi (opsional)** tersedia bila Ketua HIMAKALA perlu membantu mengisi posisi staf.
+3. Ketua divisi yang sudah diangkat dapat membuka **Angkat Staf** pada periode aktif. Ia memilih anggota aktif yang belum ditempatkan atau sudah berada di divisinya. Peran dan divisi tujuan ditetapkan otomatis. Ia mengisi jabatan, lalu menyimpan.
+4. Saat akun dinonaktifkan melalui **Anggota Aktif**, jabatan periode aktif dicabut dan perannya dikembalikan menjadi `anggota`.

@@ -35,20 +35,22 @@ import type {
   Pendaftaran,
   Pengguna,
   Pengurus,
-  PeranPengguna,
+  PeranPengurus,
   Periode,
   ProdiLamongan,
   Proker,
   StatusAspirasi,
   StatusProker,
   VisibilitasDokumen,
+  WebSettings,
 } from "@/types/entities";
 
 export type UIStateSimulation = "normal" | "loading" | "empty" | "error";
 
 const portalTables = [
   "divisi", "periode", "proker", "published_proker", "anggaran", "dokumen", "berita",
-  "pengurus", "aspirasi", "pengguna", "galeri",
+  "pengurus", "aspirasi", "pengguna", "division_staff_candidates", "galeri",
+  "himakala_web_settings", "chair_candidates", "web_admin_log",
 ] as const;
 
 type PortalTable = typeof portalTables[number];
@@ -56,6 +58,8 @@ type ReadState = Exclude<UIStateSimulation, "empty">;
 
 type TrackedAspiration = Pick<Aspirasi, "nomor_pelacakan" | "status" | "tanggal_kirim" | "tanggapan">;
 type CreatedAspiration = TrackedAspiration & { id: string };
+type AppointmentCandidate = Pick<Pengguna, "id" | "nama" | "nrp" | "prodi"> & { email?: string };
+type ChairCandidate = Pick<Pengguna, "id" | "nama" | "nrp" | "peran">;
 
 const unavailableError = "Layanan HIMAKALA belum tersedia. Coba lagi nanti.";
 
@@ -75,6 +79,12 @@ interface HimakalaStoreContextValue {
   aspirations: Aspirasi[];
   registrationCounts: Record<string, number>;
   users: Pengguna[];
+  divisionStaffCandidates: AppointmentCandidate[];
+  chairCandidates: ChairCandidate[];
+  webAdminLog: LogAktivitas[];
+  webSettings: WebSettings;
+  saveWebSettings: (settings: WebSettings) => Promise<boolean>;
+  appointChair: (id: string) => Promise<boolean>;
   activityLogs: LogAktivitas[];
 
   uiState: UIStateSimulation;
@@ -105,7 +115,7 @@ interface HimakalaStoreContextValue {
   }, submissionId: string) => Promise<SaveResult<Pengguna>>;
   appointMemberAsPengurus: (payload: {
     userId: string;
-    peran: Exclude<PeranPengguna, "anggota">;
+    peran: PeranPengurus;
     id_divisi: string;
     jabatan: string;
     prodi?: ProdiLamongan;
@@ -212,6 +222,10 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
   const [aspirations, setAspirations] = useState<Aspirasi[]>(INITIAL_ASPIRATIONS);
   const [registrationCounts, setRegistrationCounts] = useState<Record<string, number>>({});
   const [users, setUsers] = useState<Pengguna[]>([]);
+  const [divisionStaffCandidates, setDivisionStaffCandidates] = useState<AppointmentCandidate[]>([]);
+  const [chairCandidates, setChairCandidates] = useState<ChairCandidate[]>([]);
+  const [webAdminLog, setWebAdminLog] = useState<LogAktivitas[]>([]);
+  const [webSettings, setWebSettings] = useState<WebSettings>({ nama_portal: "HIMAKALA", pengumuman: "" });
   const activityLogs = INITIAL_ACTIVITY_LOGS;
 
   const [uiState, setUiState] = useState<UIStateSimulation>("normal");
@@ -276,9 +290,15 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
       (sessionRole === "ketua_divisi" || sessionRole === "pengurus_divisi") && sessionDivision === "dalam-negeri"
     );
     const allowedTables = portalTables.filter((table) =>
-      table === "pengguna" ? canReadUsers : table === "aspirasi" ? canReadAspirations : true
+      table === "pengguna" ? canReadUsers
+        : table === "division_staff_candidates" ? sessionRole === "ketua_divisi"
+        : table === "chair_candidates" || table === "web_admin_log" ? sessionRole === "admin_web"
+        : table === "aspirasi" ? canReadAspirations : true
     );
     setUsers([]);
+    setDivisionStaffCandidates([]);
+    setChairCandidates([]);
+    setWebAdminLog([]);
     setAspirations([]);
     setDocuments([]);
     setBudgets([]);
@@ -299,6 +319,10 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
       try {
         const request = table === "published_proker"
           ? client.rpc("himakala_published_programs")
+          : table === "division_staff_candidates"
+          ? client.rpc("himakala_division_staff_candidates")
+          : table === "chair_candidates" ? client.rpc("himakala_chair_candidates")
+          : table === "web_admin_log" ? client.from("log_aktivitas").select("*").order("waktu", { ascending: false }).limit(30)
           : client.from(table).select(table === "pengguna" ? profileColumns : "*");
         let { data, error } = await request.abortSignal(controller.signal);
         // Keep the existing catalog usable against projects that have not applied the new migration yet.
@@ -334,6 +358,10 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
           case "galeri": setGallery(data as Galeri[]); break;
           case "aspirasi": setAspirations(data as Aspirasi[]); break;
           case "pengguna": setUsers((data as unknown as Parameters<typeof mapProfile>[0][]).map(mapProfile)); break;
+          case "division_staff_candidates": setDivisionStaffCandidates(data as AppointmentCandidate[]); break;
+          case "chair_candidates": setChairCandidates(data as ChairCandidate[]); break;
+          case "web_admin_log": setWebAdminLog(data as LogAktivitas[]); break;
+          case "himakala_web_settings": if (data[0]) setWebSettings(data[0] as WebSettings); break;
         }
         updateStatus(table, "normal");
       } catch {
@@ -368,7 +396,7 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
     periods.find((p) => p.id === selectedPeriodId) || periods[0];
 
   const isKepengurusan =
-    currentUser !== null && currentUser.peran !== "anggota";
+    currentUser !== null && currentUser.peran !== "anggota" && currentUser.peran !== "admin_web";
 
   const canManageMembership = canManageMembersAndPengurus(currentUser?.peran);
 
@@ -493,26 +521,29 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
     action: "aktif" | "nonaktif" | "angkat" | "berhentikan" | "hapus",
     fields: Record<string, string> = {},
   ) {
-    if (!supabase || !canManageMembersAndPengurus(currentUser?.peran)) {
+    const appointsOwnStaff = action === "angkat" && currentUser?.peran === "ketua_divisi";
+    if (!supabase || (!canManageMembersAndPengurus(currentUser?.peran) && !appointsOwnStaff)) {
       return { ok: false, error: "Akses pengelolaan anggota tidak tersedia." };
     }
     const { error } = await supabase.rpc("himakala_manage_member", {
       target_id: targetId, action, ...fields,
     });
     if (error) return { ok: false, error: "Perubahan anggota gagal atau tidak diizinkan." };
-    loadPortalTables.current?.(["pengguna", "pengurus"]);
+    loadPortalTables.current?.(["pengguna", "pengurus", "division_staff_candidates"]);
     return { ok: true };
   }
 
   async function appointMemberAsPengurus(payload: {
     userId: string;
-    peran: Exclude<PeranPengguna, "anggota">;
+    peran: PeranPengurus;
     id_divisi: string;
     jabatan: string;
     prodi?: ProdiLamongan;
   }) {
-    const candidate = users.find((user) => user.id === payload.userId);
-    if (!candidate || candidate.status !== "aktif") {
+    const candidate = currentUser?.peran === "ketua_divisi"
+      ? divisionStaffCandidates.find((user) => user.id === payload.userId)
+      : users.find((user) => user.id === payload.userId && user.status === "aktif");
+    if (!candidate) {
       return { ok: false, error: "Hanya anggota aktif yang dapat diangkat." };
     }
     const forBph = ["ketua_himakala", "sekretaris", "bendahara"].includes(payload.peran);
@@ -521,8 +552,27 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
     return changeMembership(candidate.id, "angkat", {
       target_role: payload.peran, division_id: divisionId, period_id: selectedPeriodId,
       job_title: payload.jabatan.trim() || "Pengurus Divisi",
-      study_program: payload.prodi || candidate.prodi || detectProdiFromEmail(candidate.email),
+      study_program: payload.prodi || candidate.prodi || detectProdiFromEmail(candidate.email ?? ""),
     });
+  }
+
+  async function saveWebSettings(settings: WebSettings) {
+    if (!supabase || currentUser?.peran !== "admin_web") return false;
+    const nama_portal = settings.nama_portal.trim();
+    const pengumuman = settings.pengumuman.trim();
+    const { error } = await supabase.rpc("himakala_update_web_settings", { portal_name: nama_portal, announcement: pengumuman });
+    if (error) return false;
+    setWebSettings({ nama_portal, pengumuman });
+    loadPortalTables.current?.(["himakala_web_settings", "web_admin_log"]);
+    return true;
+  }
+
+  async function appointChair(id: string) {
+    if (!supabase || currentUser?.peran !== "admin_web") return false;
+    const { error } = await supabase.rpc("himakala_appoint_chair", { target_id: id });
+    if (error) return false;
+    loadPortalTables.current?.(["chair_candidates", "pengurus", "web_admin_log"]);
+    return true;
   }
 
   async function toggleMemberActiveStatus(userId: string) {
@@ -737,6 +787,12 @@ export function HimakalaStoreProvider({ children }: { children: React.ReactNode 
         aspirations,
         registrationCounts,
         users,
+        divisionStaffCandidates,
+        chairCandidates,
+        webAdminLog,
+        webSettings,
+        saveWebSettings,
+        appointChair,
         activityLogs,
         uiState,
         setUiState,

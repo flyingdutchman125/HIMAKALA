@@ -12,7 +12,15 @@ export type PeranPengguna =
   | "ketua_divisi"
   | "sekretaris"
   | "bendahara"
-  | "ketua_himakala";
+  | "ketua_himakala"
+  | "admin_web";
+
+export type PeranPengurus = Exclude<PeranPengguna, "anggota" | "admin_web">;
+
+export interface WebSettings {
+  nama_portal: string;
+  pengumuman: string;
+}
 
 export type StatusProker = "direncanakan" | "berjalan" | "selesai" | "batal";
 
